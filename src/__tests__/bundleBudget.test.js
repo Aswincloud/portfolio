@@ -124,7 +124,11 @@ describe('budget evaluation', () => {
     );
     const { failures } = evaluate({ assets });
 
-    expect(failures.some(f => /Initial load is .* over the 170 KB budget/.test(f))).toBe(true);
+    expect(
+      failures.some(f =>
+        new RegExp(`Initial load is .* over the ${INITIAL_BUDGET_KB} KB budget`).test(f)
+      )
+    ).toBe(true);
     expect(failures.some(f => /over its \d+ KB budget/.test(f))).toBe(false);
   });
 
@@ -186,7 +190,9 @@ describe('job summary', () => {
 
   it('separates the initial-load total from the lazy routes', () => {
     const md = render(passing());
-    expect(md).toMatch(/\*\*Initial load:\*\* .* of a 170 KB budget/);
+    expect(md).toMatch(
+      new RegExp(`\\*\\*Initial load:\\*\\* .* of a ${INITIAL_BUDGET_KB} KB budget`)
+    );
     expect(md).toMatch(/\*\*Lazy routes:\*\* .* not on the critical path/);
   });
 

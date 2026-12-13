@@ -81,7 +81,7 @@ export const KB = 1024;
 export const BUDGETS = {
   'index.js': 34, // app code, measured 29.1
   'index.css': 14, // Tailwind output, measured 11.7
-  'react-vendor.js': 75, // react + react-dom + router, measured 68.3
+  'react-vendor.js': 84, // react + react-dom + router, measured 76.8 (React 19.3: react-dom's client build itself grew ~16%)
   'motion.js': 47, // motion runtime, measured 42.8
   'lucide.js': 10, // tree-shaken icons, measured 7.1
   'rolldown-runtime.js': 2, // module loader shim, measured 0.4
@@ -93,12 +93,12 @@ export const BUDGETS = {
 /**
  * Ceiling on the sum of the initial-load assets, in gzipped KB.
  *
- * Held deliberately below the sum of the individual initial budgets (182 KB), so
+ * Held deliberately below the sum of the individual initial budgets (191 KB), so
  * that every chunk creeping toward its own ceiling at once still fails. Measured
- * 159.3 KB, so this leaves ~11 KB — enough for ordinary app-code growth, tight
+ * 169.2 KB (after React 19.3), so this leaves ~9 KB — enough for ordinary app-code growth, tight
  * enough that adding a library of any real size has to be a decision.
  */
-export const INITIAL_BUDGET_KB = 170;
+export const INITIAL_BUDGET_KB = 178;
 
 /** Content hashes are 8 chars of `[A-Za-z0-9_-]`; note they can contain `-`. */
 const HASHED = /^(.+)-[A-Za-z0-9_-]{8}\.(js|css)$/;
