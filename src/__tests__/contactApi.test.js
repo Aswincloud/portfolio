@@ -20,6 +20,9 @@ import {
   createAutoReplyHTML,
   handleApiRoutes,
   handleContactForm,
+  isForeignOrigin,
+  readBodyCapped,
+  MAX_BODY_BYTES,
 } from '../../worker.js';
 
 /**
@@ -395,6 +398,186 @@ describe('contact form validation', () => {
     const bodies = fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body).html);
     expect(bodies.join('')).not.toContain('  Jane Doe  ');
     expect(bodies.join('')).toContain('Jane Doe');
+  });
+});
+
+describe('cross-site submissions', () => {
+  beforeEach(muteLogs);
+
+  // CORS response headers stop a foreign page reading the answer; they do nothing to
+  // stop the request being delivered and acted on. These pin the part that does.
+  it.each(['https://evil.example', 'https://aswincloud.com.evil.example', 'null'])(
+    'refuses a submission whose Origin is %s, sending nothing',
+    async origin => {
+      const env = allowingEnv();
+      const response = await handleContactForm(
+        contactRequest(validSubmission, { Origin: origin }),
+        env
+      );
+      expect(response.status).toBe(403);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(env.CONTACT_RATE_LIMIT.limit).not.toHaveBeenCalled();
+    }
+  );
+
+  it('refuses a request the browser marks cross-site even with no Origin header', async () => {
+    const response = await handleContactForm(
+      contactRequest(validSubmission, { 'Sec-Fetch-Site': 'cross-site' }),
+      allowingEnv()
+    );
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['https://www.aswincloud.com', 'https://aswincloud.com', 'http://localhost:3000'])(
+    'accepts the real form posting from %s',
+    async origin => {
+      const response = await handleContactForm(
+        contactRequest(validSubmission, { Origin: origin, 'Sec-Fetch-Site': 'same-origin' }),
+        allowingEnv()
+      );
+      expect(response.status).toBe(200);
+    }
+  );
+
+  it('lets an allowlisted origin through even when the browser calls it cross-site', () => {
+    // A preview deployment calling production: the allowlist is the authority.
+    const request = contactRequest(validSubmission, {
+      Origin: 'https://pr-12.aswin-portfolio.workers.dev',
+      'Sec-Fetch-Site': 'cross-site',
+    });
+    expect(isForeignOrigin(request)).toBe(false);
+  });
+
+  it('accepts same-origin on a hostname the allowlist does not describe', () => {
+    const request = new Request('https://abc123-aswin-portfolio.example.workers.dev/api/contact', {
+      method: 'POST',
+      headers: { Origin: 'https://abc123-aswin-portfolio.example.workers.dev' },
+      body: '{}',
+    });
+    expect(isForeignOrigin(request)).toBe(false);
+  });
+
+  it('does not block non-browser clients, which send neither header', () => {
+    expect(isForeignOrigin(contactRequest(validSubmission))).toBe(false);
+  });
+
+  it.each(['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data', ''])(
+    'refuses a body sent as "%s" — the types a cross-site form can use without a preflight',
+    async contentType => {
+      const request = new Request('https://aswincloud.com/api/contact', {
+        method: 'POST',
+        headers: contentType ? { 'Content-Type': contentType } : {},
+        body: new TextEncoder().encode(JSON.stringify(validSubmission)),
+      });
+      const response = await handleContactForm(request, allowingEnv());
+      expect(response.status).toBe(415);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it('accepts application/json with a charset parameter', async () => {
+    const response = await handleContactForm(
+      contactRequest(validSubmission, { 'Content-Type': 'Application/JSON; charset=utf-8' }),
+      allowingEnv()
+    );
+    expect(response.status).toBe(200);
+  });
+});
+
+describe('request body handling', () => {
+  beforeEach(muteLogs);
+
+  const rawRequest = (body, headers = {}) =>
+    new Request('https://aswincloud.com/api/contact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body,
+    });
+
+  it.each(['{not json', '', 'null', '[]', '"a string"', '42'])(
+    'answers 400, not 500, when the body is %j',
+    async body => {
+      const env = allowingEnv();
+      const response = await handleContactForm(rawRequest(body), env);
+      expect(response.status).toBe(400);
+      expect(env.CONTACT_RATE_LIMIT.limit).not.toHaveBeenCalled();
+    }
+  );
+
+  it('answers 413 for a body past the cap without parsing or sending it', async () => {
+    const oversized = JSON.stringify({ ...validSubmission, padding: 'x'.repeat(MAX_BODY_BYTES) });
+    const response = await handleContactForm(rawRequest(oversized), allowingEnv());
+    expect(response.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('trusts the declared Content-Length enough to refuse early', async () => {
+    const request = rawRequest('{}', { 'Content-Length': String(MAX_BODY_BYTES + 1) });
+    expect(await readBodyCapped(request)).toBeNull();
+  });
+
+  it('counts the stream itself, so an undeclared oversized body is still refused', async () => {
+    // A chunked upload carries no Content-Length at all.
+    const chunk = new TextEncoder().encode('x'.repeat(1024));
+    let sent = 0;
+    const body = new ReadableStream({
+      pull(controller) {
+        if (sent++ < 64) controller.enqueue(chunk);
+        else controller.close();
+      },
+    });
+    const request = { headers: new Headers(), body };
+    expect(await readBodyCapped(request)).toBeNull();
+    // Cancelled at the cap rather than drained to the end.
+    expect(sent).toBeLessThan(64);
+  });
+
+  it('reads a body at the cap intact, multi-byte characters included', async () => {
+    const text = JSON.stringify({ message: 'héllo — 你好 👋' });
+    expect(await readBodyCapped(rawRequest(text))).toBe(text);
+  });
+
+  it('keeps the largest legitimate submission under the cap', async () => {
+    // Worst case: every character of every field needs a six-byte \uXXXX escape.
+    const worstCase = JSON.stringify({
+      name: '\u0001'.repeat(LIMITS.name.max),
+      email: `${'a'.repeat(LIMITS.email.max - 6)}@b.co`,
+      message: '\u0001'.repeat(LIMITS.message.max),
+      company: '',
+    });
+    expect(new TextEncoder().encode(worstCase).byteLength).toBeLessThan(MAX_BODY_BYTES);
+  });
+});
+
+describe('header-bound fields', () => {
+  beforeEach(muteLogs);
+
+  it('folds line breaks out of the name before it reaches the Subject line', async () => {
+    await handleContactForm(
+      contactRequest({ ...validSubmission, name: 'Jane\r\nBcc: someone@example.org' }),
+      allowingEnv()
+    );
+    const subjects = fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body).subject);
+    expect(subjects[0]).toBe('New Portfolio Contact from Jane Bcc: someone@example.org');
+    for (const subject of subjects) expect(subject).not.toMatch(/[\r\n]/);
+  });
+
+  it('still requires a real name once control characters are folded away', async () => {
+    const response = await handleContactForm(
+      contactRequest({ ...validSubmission, name: '\n\t\r\n' }),
+      allowingEnv()
+    );
+    expect(response.status).toBe(400);
+  });
+
+  it('rejects an address containing a control character', async () => {
+    const response = await handleContactForm(
+      contactRequest({ ...validSubmission, email: 'jane\u0000@example.com' }),
+      allowingEnv()
+    );
+    expect(response.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
