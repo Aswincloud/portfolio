@@ -26,6 +26,50 @@ export const HEADER_OFFSET = 80;
 // lazily-loaded route, or a section that hasn't painted on a cold load.
 const MAX_HASH_ATTEMPTS = 20;
 
+// How long after a hash scroll the target is kept aligned while the page settles.
+export const SETTLE_WINDOW_MS = 4000;
+
+// Anything that says the visitor has taken over the viewport.
+const INPUT_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+
+/**
+ * Keep `el` under the header while the layout above it is still moving.
+ *
+ * The scroll target is computed once, from `offsetTop` at the moment the element
+ * first exists. On a cold load that is before the webfonts have swapped in, and
+ * the swap re-wraps every section above: measured on the production build,
+ * /#contact came to rest with its heading 223px above where it was aimed on a
+ * phone-width viewport (136px on desktop) — under the fixed header or off the
+ * top of the screen entirely. With the fonts blocked, every section lands
+ * exactly on the offset, which is what identifies the cause.
+ *
+ * So for a short window, re-aim whenever the page's height changes and the
+ * target has moved with it. The window closes on the first sign of input — a
+ * visitor who has started scrolling must never be pulled back — or after
+ * SETTLE_WINDOW_MS, whichever is first. Returns the function that closes it.
+ */
+const keepAligned = el => {
+  if (typeof ResizeObserver === 'undefined') return () => {};
+
+  let lastTop = el.offsetTop;
+  const observer = new ResizeObserver(() => {
+    if (el.offsetTop === lastTop) return;
+    lastTop = el.offsetTop;
+    window.scrollTo({ top: lastTop - HEADER_OFFSET, behavior: 'smooth' });
+  });
+  observer.observe(document.body);
+
+  let timer = 0;
+  const stop = () => {
+    observer.disconnect();
+    clearTimeout(timer);
+    INPUT_EVENTS.forEach(type => window.removeEventListener(type, stop));
+  };
+  timer = setTimeout(stop, SETTLE_WINDOW_MS);
+  INPUT_EVENTS.forEach(type => window.addEventListener(type, stop, { passive: true }));
+  return stop;
+};
+
 export const useRouteScroll = () => {
   const { pathname, hash } = useLocation();
   const navigationType = useNavigationType();
@@ -41,16 +85,21 @@ export const useRouteScroll = () => {
     // too: this, not `scroll-padding-top`, is what places a cold-loaded hash.
     if (hash) {
       let raf = 0;
+      let stopSettling = () => {};
       const attempt = (tries = 0) => {
         const el = document.getElementById(hash.slice(1));
         if (el) {
           window.scrollTo({ top: el.offsetTop - HEADER_OFFSET, behavior: 'smooth' });
+          stopSettling = keepAligned(el);
         } else if (tries < MAX_HASH_ATTEMPTS) {
           raf = requestAnimationFrame(() => attempt(tries + 1));
         }
       };
       raf = requestAnimationFrame(() => attempt());
-      return () => cancelAnimationFrame(raf);
+      return () => {
+        cancelAnimationFrame(raf);
+        stopSettling();
+      };
     }
 
     // No hash. On the first render the browser owns the position — a reload
