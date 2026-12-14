@@ -3,8 +3,9 @@
  * @author Aswin
  * @copyright © 2025 Aswin. All rights reserved.
  * @description Contact — dark form + contact cards. Submits to POST /api/contact
- *   and distinguishes three outcomes: sent, input rejected (fixable by editing),
- *   and not delivered (offer the direct address, keep what was typed).
+ *   and distinguishes four outcomes: sent, input rejected (fixable by editing),
+ *   rate limited (fixable by waiting), and not delivered (offer the direct
+ *   address, keep what was typed).
  */
 
 import React, { useState } from 'react';
@@ -44,9 +45,25 @@ class SubmitError extends Error {
   constructor(kind) {
     super(`Submit failed: ${kind}`);
     this.name = 'SubmitError';
-    this.kind = kind; // 'invalid' | 'failed'
+    this.kind = kind; // 'invalid' | 'throttled' | 'failed'
   }
 }
+
+/**
+ * Which outcome a non-success HTTP status is.
+ *
+ * Only the statuses the Worker uses for "this input was rejected" count as 'invalid'.
+ * This used to be every 4xx, which put the rate limiter's 429 behind the validation
+ * checklist: a visitor who had done nothing wrong but press Send twice was told to
+ * check a name, address and message that were all fine. The rest of the 4xx range
+ * (403, 413, 415 — the request itself was refused) is nothing an edit can fix either,
+ * so it gets the direct-address fallback like any other failure.
+ */
+const outcomeForStatus = status => {
+  if (status === 400 || status === 422) return 'invalid';
+  if (status === 429) return 'throttled';
+  return 'failed';
+};
 
 // Mirrors worker.js's isValidEmail — the same shape, so the form can't accept an
 // address the Worker will 400.
@@ -90,7 +107,8 @@ const ContactSection = () => {
   // formData purely so the existing JSON.stringify(formData) submits it unchanged.
   const [formData, setFormData] = useState({ name: '', email: '', message: '', company: '' });
   const [isSubmitting, setIsSubmitting] = useState(false);
-  // null | 'success' | 'invalid' (visitor can fix it) | 'failed' (delivery failed)
+  // null | 'success' | 'invalid' (visitor can fix it) | 'throttled' (wait, then
+  // retry) | 'failed' (delivery failed)
   const [submitStatus, setSubmitStatus] = useState(null);
   // Which fields failed the last submit, and why. Empty when 'invalid' came back
   // from the Worker rather than from `validate` — the 400 carries no field, so
@@ -169,9 +187,10 @@ const ContactSection = () => {
     setFieldErrors({});
 
     try {
-      const apiUrl = import.meta.env.DEV ? 'http://localhost:3001/api/contact' : '/api/contact';
-
-      const response = await fetch(apiUrl, {
+      // Same-origin everywhere. In development Vite proxies /api to `wrangler dev`
+      // (see vite.config.js); the old dev-only URL pointed at an Express server on
+      // port 3001 that was removed when the API moved into the Worker.
+      const response = await fetch('/api/contact', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(formData),
@@ -187,10 +206,11 @@ const ContactSection = () => {
         return;
       }
 
-      // 4xx means the input was rejected and re-editing it can succeed. Anything else —
-      // 5xx, 502 from the Worker when Resend is down — is not the visitor's fault and
-      // retrying the same form won't help, so offer the direct address instead.
-      throw new SubmitError(response.status >= 400 && response.status < 500 ? 'invalid' : 'failed');
+      // 400 means the input was rejected and re-editing it can succeed; 429 means
+      // waiting can. Anything else — 5xx, 502 from the Worker when Resend is down — is
+      // not the visitor's fault and retrying the same form won't help, so offer the
+      // direct address instead.
+      throw new SubmitError(outcomeForStatus(response.status));
     } catch (error) {
       console.error('Error sending message:', error);
 
@@ -488,6 +508,36 @@ const ContactSection = () => {
                         </>
                       )}
                     </ul>
+                  </div>
+                </div>
+              )}
+
+              {/* Rate limited. Nothing is wrong with the input and nothing is broken, so
+                  neither the checklist nor "something went wrong" is true. The form keeps
+                  its contents — the fix is to press Send again shortly — and the direct
+                  address is offered for anyone who would rather not wait. */}
+              {submitStatus === 'throttled' && (
+                <div
+                  ref={statusRef}
+                  tabIndex={-1}
+                  role='alert'
+                  className='flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4'
+                >
+                  <AlertTriangle size={18} className='mt-0.5 shrink-0 text-amber-400' />
+                  <div className='min-w-0'>
+                    <p className='text-sm font-medium text-amber-200'>
+                      Too many messages in a short time.
+                    </p>
+                    <p className='mt-1 text-sm text-slate-400'>
+                      Your text is still here — wait a minute and press Send again, or{' '}
+                      <a
+                        href={mailtoFallback}
+                        className='font-medium text-amber-100 underline underline-offset-2 hover:text-amber-50'
+                      >
+                        email me directly
+                      </a>
+                      .
+                    </p>
                   </div>
                 </div>
               )}

@@ -98,6 +98,22 @@ test.describe('contact form when delivery fails', () => {
     await expect(page.getByText(/message sent successfully/i)).toHaveCount(0);
   });
 
+  test('a 429 says to wait and keeps the text, rather than blaming the input', async ({ page }) => {
+    await page.route('**/api/contact', route =>
+      route.fulfill({
+        status: 429,
+        contentType: 'application/json',
+        headers: { 'Retry-After': '60' },
+        body: JSON.stringify({ success: false, message: 'Too many messages sent.' }),
+      })
+    );
+    await fillAndSubmit(page);
+
+    await expect(page.getByText(/too many messages/i)).toBeVisible();
+    await expect(page.getByText(/please check/i)).toHaveCount(0);
+    await expect(page.locator('#contact-message')).toHaveValue(MESSAGE);
+  });
+
   test('a confirmed delivery still reports success and clears the form', async ({ page }) => {
     // The counterpart to the above: the fix must not make success unreachable.
     await page.route('**/api/contact', route =>

@@ -70,7 +70,7 @@ Deployment is fully managed by **Cloudflare Workers Builds** via the connected G
 - **Production** — every push to `main` builds and deploys to [www.aswincloud.com](https://www.aswincloud.com).
 - **Previews** — every pull request gets a unique preview URL, posted as a PR comment and torn down on PR close.
 
-Build settings (configured in the Cloudflare dashboard): `npm ci && npm run build` with `./dist` as the assets directory (see [`wrangler.toml`](./wrangler.toml)). Environment variables and secrets (`RESEND_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_CHAT_ID`, `CONTACT_EMAIL`, `FEEDBACK_EMAIL`) are managed in the worker's Settings → Variables panel — production and preview environments can be configured independently.
+Build settings (configured in the Cloudflare dashboard): `npm ci && npm run build` with `./dist` as the assets directory (see [`wrangler.toml`](./wrangler.toml)). The one secret the Worker reads, `RESEND_API_KEY`, is managed in the worker's Settings → Variables panel — production and preview environments can be configured independently.
 
 If you ever need to deploy manually:
 
