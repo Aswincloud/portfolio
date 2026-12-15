@@ -16,6 +16,14 @@ export default defineConfig({
   server: {
     port: 3000,
     open: true,
+    // The contact form posts to /api/contact on its own origin. In production the
+    // Worker answers that; in development, forward it to `npx wrangler dev`
+    // (default port 8787) so the form can be exercised end to end. With no Worker
+    // running the proxy answers 500 and the form shows its "wasn't sent" state,
+    // which is the honest outcome.
+    proxy: {
+      '/api': 'http://127.0.0.1:8787',
+    },
   },
   build: {
     outDir: 'dist',

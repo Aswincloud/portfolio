@@ -112,6 +112,9 @@ temp/
 public/_redirects
 # Local state from `wrangler dev`
 .wrangler/
+# Local secrets for `wrangler dev` (e.g. RESEND_API_KEY)
+.dev.vars
+.dev.vars.*
 # Playwright
 test-results/
 playwright-report/

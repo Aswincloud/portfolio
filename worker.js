@@ -29,7 +29,12 @@ function withSecurityHeaders(response) {
 // Origins allowed to call the API from a browser. The form is served from the same
 // origin, so it needs no CORS grant at all; this list exists only so the preview
 // deployments keep working. Anything else gets no Access-Control-Allow-Origin, which
-// is what stops third-party pages from POSTing through a visitor's browser.
+// stops a third-party page from *reading* what the API answers.
+//
+// CORS alone does not stop such a page from *sending*, though: a "simple" request
+// (a form post, or fetch with a text/plain body) needs no preflight and is delivered
+// whatever the response headers say. isForeignOrigin below is what refuses those, and
+// it reads this same list.
 export const ALLOWED_ORIGIN_PATTERNS = [
   /^https:\/\/(www\.)?aswincloud\.com$/,
   /^https:\/\/[a-z0-9-]+\.aswin-portfolio\.workers\.dev$/,
@@ -49,6 +54,11 @@ export const ALLOWED_ORIGIN_PATTERNS = [
 import { LIMITS } from './src/data/contactLimits.js';
 
 export { LIMITS };
+
+// Upper bound on the request body, in bytes. The largest legitimate submission is a
+// 1000-character message with every character JSON-escaped (\uXXXX, six bytes each)
+// plus the name and address — about 7 KB. Anything past this is not the form.
+export const MAX_BODY_BYTES = 16 * 1024;
 
 // Email validation function
 export function isValidEmail(email) {
@@ -345,6 +355,67 @@ export function resolveAllowedOrigin(request) {
   return ALLOWED_ORIGIN_PATTERNS.some(pattern => pattern.test(origin)) ? origin : null;
 }
 
+/**
+ * True when a browser says this request was initiated by a site that isn't ours.
+ *
+ * Browsers attach Origin to every cross-origin POST and it cannot be set from page
+ * script, so an Origin outside the allowlist is a reliable "this came from someone
+ * else's page" signal (that includes the literal `null` a sandboxed frame sends).
+ * When Origin is absent, Sec-Fetch-Site carries the same fact on browsers that send it.
+ *
+ * A request with neither header is let through: that is a non-browser client, which no
+ * header check can constrain anyway and which the rate limit and validation still bind.
+ * What this closes is the case where a visitor's browser — and so the visitor's IP and
+ * rate-limit quota — is used to submit the form without them knowing.
+ */
+export function isForeignOrigin(request) {
+  const origin = request.headers.get('Origin');
+  if (origin) {
+    // Same-origin is always ours, whatever hostname this deployment answers on — a
+    // preview URL that the allowlist's patterns don't happen to describe must not
+    // lock its own form out.
+    if (origin === new URL(request.url).origin) return false;
+    return resolveAllowedOrigin(request) === null;
+  }
+  return request.headers.get('Sec-Fetch-Site') === 'cross-site';
+}
+
+// The media type of a request, without parameters: `application/json; charset=utf-8`
+// → `application/json`.
+function mediaType(request) {
+  const header = request.headers.get('Content-Type') || '';
+  return header.split(';')[0].trim().toLowerCase();
+}
+
+/**
+ * Read the request body as text, giving up once it exceeds `maxBytes`.
+ *
+ * Resolves to null when the body is too large. Content-Length is checked first as the
+ * cheap path, but it is only a claim (and absent on chunked uploads), so the stream is
+ * counted as well and cancelled the moment it runs over rather than buffered whole.
+ */
+export async function readBodyCapped(request, maxBytes = MAX_BODY_BYTES) {
+  const declared = Number(request.headers.get('Content-Length'));
+  if (declared > maxBytes) return null;
+  if (!request.body) return '';
+
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 // Helper function to add CORS headers to response
 function addCorsHeaders(response, request, methods = 'GET, POST, OPTIONS') {
   const allowedOrigin = resolveAllowedOrigin(request);
@@ -404,7 +475,41 @@ function jsonResponse(body, status = 200, extraHeaders = {}) {
 // Handle contact form submission
 export async function handleContactForm(request, env) {
   try {
-    const payload = await request.json();
+    // Refuse submissions another site initiated — see isForeignOrigin. First, so a
+    // forged request costs nothing: no body read, no rate-limit quota, no email.
+    if (isForeignOrigin(request)) {
+      console.warn('🚫 Contact form submission from a foreign origin refused');
+      return jsonResponse({ success: false, message: 'Forbidden' }, 403);
+    }
+
+    // The form always sends JSON. Requiring the header is the second half of the origin
+    // check: application/json is not a "simple" content type, so a browser must
+    // preflight it cross-origin, and the preflight is refused for origins not on the list.
+    if (mediaType(request) !== 'application/json') {
+      return jsonResponse(
+        { success: false, message: 'Content-Type must be application/json' },
+        415
+      );
+    }
+
+    const body = await readBodyCapped(request);
+    if (body === null) {
+      return jsonResponse({ success: false, message: 'Request body too large' }, 413);
+    }
+
+    // A body that isn't a JSON object is the caller's mistake, not ours: answer 400.
+    // These used to fall through to the catch below and come back as a 500 saying
+    // "please try again later", which is wrong on both counts.
+    let payload;
+    try {
+      payload = JSON.parse(body);
+    } catch {
+      payload = null;
+    }
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+      return jsonResponse({ success: false, message: 'Invalid request body' }, 400);
+    }
+
     // `raw*` names deliberately: these are attacker-controlled and of unknown type until
     // validated below, which rebinds the trimmed strings as `name`/`email`/`message`. The
     // naming is what stops a later edit from reaching past validation to the raw value.
@@ -454,7 +559,11 @@ export async function handleContactForm(request, env) {
 
     // From here on these shadow the raw values, so every downstream use — the emails, the
     // log lengths, the Resend recipient — sees exactly what was validated.
-    const name = rawName.trim();
+    //
+    // The name also goes into the notification's Subject line, so control characters
+    // (line breaks included) are folded to a space first: a header value has no business
+    // containing them, and it should not be the mail provider's job to notice.
+    const name = rawName.replace(/\p{Cc}+/gu, ' ').trim();
     const email = rawEmail.trim();
     const message = rawMessage.trim();
 
@@ -462,7 +571,7 @@ export async function handleContactForm(request, env) {
       return jsonResponse({ success: false, message: 'All fields are required' }, 400);
     }
 
-    if (!isValidEmail(email) || email.length > LIMITS.email.max) {
+    if (!isValidEmail(email) || email.length > LIMITS.email.max || /\p{Cc}/u.test(email)) {
       return jsonResponse({ success: false, message: 'Invalid email address' }, 400);
     }
 

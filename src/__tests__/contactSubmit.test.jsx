@@ -178,6 +178,36 @@ describe('contact form submission outcomes', () => {
     });
   });
 
+  describe('when the rate limiter answers 429', () => {
+    const throttledAlert = () => screen.queryByText(/too many messages/i);
+
+    beforeEach(() => {
+      fetchMock.mockResolvedValue(
+        json({ success: false, message: 'Too many messages sent.' }, 429)
+      );
+    });
+
+    it('says to wait, not to check input that was fine', async () => {
+      // 429 is a 4xx, and every 4xx used to be shown the validation checklist.
+      await submit();
+
+      await waitFor(() => expect(throttledAlert()).not.toBeNull());
+      expect(throttledAlert().closest('[role="alert"]')).not.toBeNull();
+      expect(screen.queryByText(/please check/i)).toBeNull();
+      expect(failureAlert()).toBeNull();
+      expect(successText()).toBeNull();
+    });
+
+    it('keeps the text and the button, so waiting and resending works', async () => {
+      await submit();
+
+      await waitFor(() => expect(throttledAlert()).not.toBeNull());
+      expect(fields().message).toHaveValue(MESSAGE);
+      expect(screen.getByRole('button', { name: /send message/i })).not.toBeDisabled();
+      expect(mailtoLink()).not.toBeNull();
+    });
+  });
+
   describe('when the input itself was rejected', () => {
     it('shows the validation checklist rather than the direct-email fallback', async () => {
       // A 400 means editing the form can succeed, so pointing at a mailto would be
@@ -190,6 +220,18 @@ describe('contact form submission outcomes', () => {
       expect(failureAlert()).toBeNull();
       expect(mailtoLink()).toBeNull();
     });
+
+    it.each([403, 413, 415])(
+      'treats a %i as a failure — no edit to the form can fix a refused request',
+      async status => {
+        fetchMock.mockResolvedValue(json({ success: false, message: 'refused' }, status));
+        await submit();
+
+        await waitFor(() => expect(failureAlert()).not.toBeNull());
+        expect(screen.queryByText(/please check/i)).toBeNull();
+        expect(mailtoLink()).not.toBeNull();
+      }
+    );
 
     it('does not call the API when a required field is empty', async () => {
       const user = userEvent.setup();
