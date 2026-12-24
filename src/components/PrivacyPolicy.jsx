@@ -34,7 +34,7 @@ const PrivacyPolicy = () => (
         Back to site
       </Link>
       <h1 className='text-3xl font-bold mb-2 text-white'>Privacy Policy</h1>
-      <p className='text-sm text-slate-400 mb-6'>Last updated: May 26, 2026</p>
+      <p className='text-sm text-slate-400 mb-6'>Last updated: December 24, 2026</p>
 
       <p className='text-slate-400 leading-relaxed'>
         This page explains what information is collected when you visit{' '}
@@ -54,13 +54,25 @@ const PrivacyPolicy = () => (
         <p>
           <span className='font-medium'>Contact form.</span> When you submit the contact form, the
           name, email address, and message you provide are sent to me by email. These fields are
-          required for me to respond.
+          required for me to respond. An automatic acknowledgement, quoting the first line or so of
+          your message, is sent to the address you entered.
+        </p>
+        <p>
+          <span className='font-medium'>Live chat.</span> The chat button is a Chatwoot widget
+          served from <span className='font-medium'>support.aswincloud.com</span>, a server I host
+          and run myself. Loading the site contacts that server and sets a first-party cookie (see
+          below). If you start a conversation, the messages you send, any name or email address you
+          choose to give, and basic technical details (browser, the page you were on, IP address)
+          are stored there so I can reply.
         </p>
         <p>
           <span className='font-medium'>Analytics.</span> The site uses Google Analytics (GA4) to
           measure traffic. This collects standard analytics signals such as pages viewed, referring
           URL, approximate location (country/region), device and browser type, and an anonymised
-          identifier. IP addresses are not stored in a personally identifiable form.
+          identifier. IP addresses are not stored in a personally identifiable form. Google
+          Analytics is not loaded at all if your browser sends a &quot;Do Not Track&quot; or Global
+          Privacy Control signal. Separately, Cloudflare Web Analytics records aggregate page views
+          and load performance without cookies.
         </p>
         <p>
           <span className='font-medium'>Hosting logs.</span> The site is served via Cloudflare. As
@@ -78,7 +90,8 @@ const PrivacyPolicy = () => (
           <code className='rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-brand-200'>
             localStorage
           </code>{' '}
-          if a runtime error occurs. This stays on your device and is not transmitted anywhere.
+          if a runtime error occurs. The record itself stays on your device. Where Google Analytics
+          is active, the error message alone is also reported there so I can find and fix the bug.
         </p>
       </Section>
 
@@ -105,8 +118,8 @@ const PrivacyPolicy = () => (
         <p>The site relies on a small number of processors:</p>
         <ul className='list-disc pl-6 space-y-1'>
           <li>
-            <span className='font-medium'>Cloudflare</span> &mdash; hosting, DNS, and edge delivery
-            (
+            <span className='font-medium'>Cloudflare</span> &mdash; hosting, DNS, edge delivery, and
+            cookieless Web Analytics (
             <a
               href='https://www.cloudflare.com/privacypolicy/'
               target='_blank'
@@ -164,9 +177,24 @@ const PrivacyPolicy = () => (
           cookies are set by this site.
         </p>
         <p>
-          You can block analytics cookies via your browser&apos;s settings, a tracking-prevention
-          extension, or by enabling &quot;Do Not Track&quot;. The rest of the site works normally
-          without them.
+          The live chat widget sets one first-party cookie,{' '}
+          <code className='rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-brand-200'>
+            cw_conversation
+          </code>
+          , which lasts up to a year. It lets the widget recognise your browser so that a
+          conversation you started is still there when you come back; it is not used for analytics
+          or advertising. Cloudflare may also set a security cookie (such as{' '}
+          <code className='rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px] text-brand-200'>
+            cf_clearance
+          </code>
+          ) when it checks that a request comes from a real browser.
+        </p>
+        <p>
+          You can keep analytics off by enabling &quot;Do Not Track&quot; or Global Privacy Control
+          in your browser &mdash; the site then does not load Google Analytics, so its cookies are
+          never set &mdash; or by blocking it with your browser&apos;s settings or a
+          tracking-prevention extension. Blocking or clearing the chat cookie only means the widget
+          starts a fresh conversation. The rest of the site works normally without any of them.
         </p>
       </Section>
 
@@ -176,6 +204,10 @@ const PrivacyPolicy = () => (
             <span className='font-medium'>Contact form messages</span> are retained in my inbox
             until I no longer need them to maintain the conversation. You can ask me to delete a
             specific thread at any time.
+          </li>
+          <li>
+            <span className='font-medium'>Live chat conversations</span> are kept on the support
+            server I run until I delete them. You can ask me to delete yours at any time.
           </li>
           <li>
             <span className='font-medium'>Analytics data</span> is retained according to the default
