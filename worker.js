@@ -162,7 +162,32 @@ export function plainText(body) {
 export const RESEND_TIMEOUT_MS = 10_000;
 
 /**
- * Per-IP rate limit for the contact endpoint.
+ * The rate-limit key for a recipient address: a hash, so the limiter's key space never
+ * holds visitors' addresses in the clear. Lower-cased first — mail providers deliver
+ * `Jane@Example.com` and `jane@example.com` to the same inbox, and the limit is about
+ * the inbox.
+ */
+export async function recipientKey(email) {
+  const bytes = new TextEncoder().encode(String(email).toLowerCase());
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0'));
+  return `contact-to:${hex.join('')}`;
+}
+
+/**
+ * Rate limit for the contact endpoint: per sender IP, then per recipient address.
+ * Resolves to `'ip'` or `'recipient'` when a limit was hit, otherwise `null`.
+ *
+ * The second key exists because of the auto-reply. Every accepted submission sends an
+ * email to an address the *caller* chooses, so a per-IP limit alone bounds how much one
+ * client can send but not how much one inbox can receive: requests spread over many
+ * addresses each stay under their own quota while all naming the same recipient.
+ * Counting per recipient caps that from the other side. A real visitor writes from one
+ * address a handful of times at most, so they never meet it.
+ *
+ * Both checks use the one CONTACT_RATE_LIMIT binding (same limit and period) under
+ * different key prefixes. The IP is checked first, so a client already over its own
+ * quota does not also use up the recipient's.
  *
  * Fails open: if the binding is missing (older deployment, `wrangler dev` without the
  * binding) the form keeps working rather than hard-failing for every visitor. A
@@ -171,19 +196,21 @@ export const RESEND_TIMEOUT_MS = 10_000;
  * Note Cloudflare's limiter is per-location and eventually consistent, so this raises
  * the cost of casual abuse rather than enforcing an exact global quota.
  */
-async function isRateLimited(request, env) {
+async function rateLimitedBy(request, env, email) {
   const limiter = env.CONTACT_RATE_LIMIT;
   if (!limiter?.limit) {
     console.warn('⚠️ CONTACT_RATE_LIMIT binding unavailable — allowing request');
-    return false;
+    return null;
   }
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
   try {
-    const { success } = await limiter.limit({ key: `contact:${ip}` });
-    return !success;
+    const byIp = await limiter.limit({ key: `contact:${ip}` });
+    if (!byIp.success) return 'ip';
+    const byRecipient = await limiter.limit({ key: await recipientKey(email) });
+    return byRecipient.success ? null : 'recipient';
   } catch (error) {
     console.error('⚠️ Rate limit check failed, allowing request:', error.message);
-    return false;
+    return null;
   }
 }
 
@@ -672,14 +699,18 @@ export async function handleContactForm(request, env) {
     // Rate limit after validation so a flood of malformed requests doesn't consume a
     // legitimate visitor's quota, but before sending — the limit exists to cap outbound
     // email, which is the expensive and abusable part.
-    if (await isRateLimited(request, env)) {
+    const limitedBy = await rateLimitedBy(request, env, email);
+    if (limitedBy) {
       // This one does keep the IP, unlike the honeypot above. Exceeding the limit is a
       // measured fact about this address rather than a guess about intent, and the address
       // is the only actionable output — it's what a WAF or firewall rule would be written
       // against. The limiter already holds it as its own key, so the log adds no new
-      // category of data.
+      // category of data. The recipient, where that was the limit hit, is redacted like
+      // every other log line: it may well be a third party's address.
       console.warn('🚦 Rate limit exceeded for contact form', {
+        limit: limitedBy,
         ip: request.headers.get('CF-Connecting-IP') || 'unknown',
+        ...(limitedBy === 'recipient' ? { recipient: redactEmail(email) } : {}),
       });
       return jsonResponse(
         {

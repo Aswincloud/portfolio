@@ -27,6 +27,7 @@ import {
   excerptOf,
   plainText,
   RESEND_TIMEOUT_MS,
+  recipientKey,
 } from '../../worker.js';
 
 /**
@@ -693,6 +694,78 @@ describe('rate limiting', () => {
       env
     );
     expect(env.CONTACT_RATE_LIMIT.limit).toHaveBeenCalledWith({ key: 'contact:203.0.113.7' });
+  });
+
+  describe('per recipient', () => {
+    /** A limiter that allows every IP key and counts recipient keys against `max`. */
+    const recipientCountingEnv = max => {
+      const seen = new Map();
+      return {
+        RESEND_API_KEY: TEST_KEY,
+        CONTACT_RATE_LIMIT: {
+          limit: vi.fn(async ({ key }) => {
+            if (!key.startsWith('contact-to:')) return { success: true };
+            seen.set(key, (seen.get(key) ?? 0) + 1);
+            return { success: seen.get(key) <= max };
+          }),
+        },
+      };
+    };
+    const from = (ip, email) =>
+      contactRequest({ ...validSubmission, email }, { 'CF-Connecting-IP': ip });
+
+    it('stops one inbox being mailed from many addresses', async () => {
+      // The gap a per-IP limit leaves: each client is under its own quota, and every
+      // one of them names the same recipient for the auto-reply.
+      const env = recipientCountingEnv(2);
+      const statuses = [];
+      for (const ip of ['198.51.100.1', '198.51.100.2', '198.51.100.3']) {
+        statuses.push((await handleContactForm(from(ip, 'victim@example.com'), env)).status);
+      }
+      expect(statuses).toEqual([200, 200, 429]);
+      // Two accepted submissions, two emails each; the third sent nothing.
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+
+    it('counts differently-cased spellings of an address as the same inbox', async () => {
+      const env = recipientCountingEnv(1);
+      const first = await handleContactForm(from('198.51.100.1', 'Victim@Example.com'), env);
+      const second = await handleContactForm(from('198.51.100.2', 'victim@example.com'), env);
+      expect([first.status, second.status]).toEqual([200, 429]);
+    });
+
+    it('does not let one recipient being limited affect another', async () => {
+      const env = recipientCountingEnv(1);
+      await handleContactForm(from('198.51.100.1', 'first@example.com'), env);
+      const other = await handleContactForm(from('198.51.100.1', 'second@example.com'), env);
+      expect(other.status).toBe(200);
+    });
+
+    it('keys the limiter on a hash, never on the address itself', async () => {
+      const env = recipientCountingEnv(5);
+      await handleContactForm(from('198.51.100.1', 'jane.doe@example.com'), env);
+      const keys = env.CONTACT_RATE_LIMIT.limit.mock.calls.map(([{ key }]) => key);
+      expect(keys).toEqual(['contact:198.51.100.1', await recipientKey('jane.doe@example.com')]);
+      expect(keys.join(' ')).not.toContain('jane.doe');
+      expect(keys[1]).toMatch(/^contact-to:[0-9a-f]{64}$/);
+    });
+
+    it("does not spend the recipient's quota on a client that is already over its own", async () => {
+      const env = denyingEnv();
+      await handleContactForm(from('198.51.100.1', 'victim@example.com'), env);
+      expect(env.CONTACT_RATE_LIMIT.limit).toHaveBeenCalledTimes(1);
+    });
+
+    it('logs the limited recipient redacted', async () => {
+      const lines = [];
+      vi.spyOn(console, 'warn').mockImplementation((...args) => lines.push(JSON.stringify(args)));
+      const env = recipientCountingEnv(0);
+      const response = await handleContactForm(from('198.51.100.1', 'victim@example.com'), env);
+      expect(response.status).toBe(429);
+      expect(response.headers.get('Retry-After')).toBe('60');
+      expect(lines.join('\n')).toContain('"limit":"recipient"');
+      expect(lines.join('\n')).not.toContain('victim@example.com');
+    });
   });
 
   it('fails open when the binding is missing so a config regression cannot take the form down', async () => {
