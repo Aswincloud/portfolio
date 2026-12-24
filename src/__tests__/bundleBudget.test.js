@@ -85,7 +85,9 @@ describe('budget evaluation', () => {
     const { failures } = evaluate({ assets });
     expect(failures).toHaveLength(1);
     const budget = BUDGETS['motion.js'];
-    expect(failures[0]).toContain(`motion.js is ${(budget + 3).toFixed(1)} KB gzipped, over its ${budget} KB budget`);
+    expect(failures[0]).toContain(
+      `motion.js is ${(budget + 3).toFixed(1)} KB gzipped, over its ${budget} KB budget`
+    );
   });
 
   it('passes at exactly the budget, and fails one byte over', () => {
@@ -186,7 +188,9 @@ describe('job summary', () => {
     // The percentage is the column that makes the table worth reading — raw KB
     // alone does not say whether 43 KB is fine.
     // passing() sizes every asset at half its budget, whatever the budget is.
-    expect(md).toMatch(new RegExp(`\\| \`motion\\.js\` \\|.*\\| ${BUDGETS['motion.js']} KB \\| 50% \\|`));
+    expect(md).toMatch(
+      new RegExp(`\\| \`motion\\.js\` \\|.*\\| ${BUDGETS['motion.js']} KB \\| 50% \\|`)
+    );
     expect(md).toContain('| `NotFound.js` | lazy |');
   });
 
