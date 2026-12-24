@@ -65,6 +65,24 @@ const outcomeForStatus = status => {
   return 'failed';
 };
 
+// How long the form waits for /api/contact before calling it a failure.
+//
+// fetch() has no timeout of its own: on a connection that stalls rather than drops
+// — a phone leaving wifi mid-request, a captive portal — it never settles, the
+// button stays on "Sending…" and disabled, and the only way out is a reload that
+// discards the message. Twenty seconds is twice the Worker's own bound on its
+// upstream call (RESEND_TIMEOUT_MS in worker.js), so a slow-but-working send is
+// always answered by the Worker first and this only fires when nothing is coming.
+const SUBMIT_TIMEOUT_MS = 20_000;
+
+// Feature-checked: AbortSignal.timeout is Safari 16+ / Chrome 103+. An older
+// browser gets the previous behaviour (no bound) rather than a TypeError that
+// would fail every submission.
+const submitTimeoutSignal = () =>
+  typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(SUBMIT_TIMEOUT_MS)
+    : undefined;
+
 // Mirrors worker.js's isValidEmail — the same shape, so the form can't accept an
 // address the Worker will 400.
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -194,6 +212,7 @@ const ContactSection = () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(formData),
+        signal: submitTimeoutSignal(),
       });
 
       // A non-JSON body (an HTML error page from a proxy, say) throws here and is handled
