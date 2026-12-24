@@ -305,7 +305,12 @@ const getPerformanceMetrics = () => {
         domContentLoaded:
           navigation.domContentLoadedEventEnd - navigation.domContentLoadedEventStart,
         loadComplete: navigation.loadEventEnd - navigation.loadEventStart,
-        domInteractive: navigation.domInteractive - navigation.navigationStart,
+        // Already relative to the start of the navigation. This used to subtract
+        // `navigation.navigationStart`, which is a field of the legacy
+        // performance.timing object and does not exist on a
+        // PerformanceNavigationTiming entry — so the result was always NaN, and
+        // JSON.stringify stored it as null in every report.
+        domInteractive: navigation.domInteractive - navigation.startTime,
         firstPaint: performance.getEntriesByType('paint').find(p => p.name === 'first-paint')
           ?.startTime,
         firstContentfulPaint: performance

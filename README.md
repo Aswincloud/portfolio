@@ -19,6 +19,8 @@ A modern, responsive portfolio website built with React, Vite, and Tailwind CSS.
 - **SEO Optimized**: Sitemap, robots.txt, and structured data
 - **Security Headers**: Content Security Policy and security headers
 - **Privacy Policy**: Dedicated privacy policy page at `/privacy`
+- **Privacy Signals**: Google Analytics is not loaded for browsers sending Do Not Track or Global Privacy Control
+- **Print / PDF**: A print stylesheet renders the whole page dark-on-white, with link addresses
 - **Fast Loading**: Deployed on Cloudflare Workers edge network
 - **Custom Domain**: Live at [www.aswincloud.com](https://www.aswincloud.com)
 - **Accessibility**: ARIA labels, keyboard navigation, and screen reader support
