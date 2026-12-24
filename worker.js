@@ -101,6 +101,67 @@ export function redactEmail(email) {
 }
 
 /**
+ * A timestamp for an email body, with its time zone spelled out.
+ *
+ * These used to be `new Date().toLocaleString()`. A Worker has no locale or zone of
+ * its own, so that printed UTC in US month/day order with nothing saying so:
+ * "1/2/2026, 9:40:00 PM" in the auto-reply read as 9:40 pm local time on January 2nd
+ * (or February 1st) to a visitor who had pressed Send in the small hours of the 3rd.
+ * An unambiguous month name and an explicit zone label cannot be misread.
+ *
+ * The auto-reply goes to someone whose zone is unknown, so it uses UTC. The
+ * notification goes to one inbox, so it can use that inbox's zone.
+ */
+export function formatTimestamp(date = new Date(), timeZone = 'UTC') {
+  return new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone,
+    timeZoneName: 'short',
+  }).format(date);
+}
+
+// Where the notification is read. Only used to format the date in it.
+const OWNER_TIME_ZONE = 'Asia/Kolkata';
+
+/**
+ * The first `max` characters of `text`, with an ellipsis if anything was dropped.
+ *
+ * Counts code points, not UTF-16 units: `slice(0, 100)` on a message whose 100th
+ * unit is the first half of an emoji leaves a lone surrogate, which the mail client
+ * renders as a replacement box at the end of the quoted excerpt.
+ */
+export function excerptOf(text, max = 100) {
+  const chars = Array.from(String(text ?? ''));
+  return chars.length > max ? `${chars.slice(0, max).join('')}...` : chars.join('');
+}
+
+/**
+ * A plain-text email body from an indented template literal: strips the indentation
+ * the source code needed and the blank first/last lines. Without it every line of the
+ * text/plain part arrived indented by six spaces. Only leading whitespace is removed,
+ * line by line, so nothing a visitor typed inside a line is altered.
+ */
+export function plainText(body) {
+  return body
+    .split('\n')
+    .map(line => line.trim())
+    .join('\n')
+    .trim();
+}
+
+// How long to wait for Resend before giving up. Without a bound the Worker holds the
+// visitor's request open until the platform kills it, and the form sits on "Sending…"
+// with no outcome. Ten seconds is far beyond a healthy response and well inside the
+// client's own timeout (see ContactSection.jsx), so the visitor still gets the
+// "email me directly" fallback rather than a generic network error.
+export const RESEND_TIMEOUT_MS = 10_000;
+
+/**
  * Per-IP rate limit for the contact endpoint.
  *
  * Fails open: if the binding is missing (older deployment, `wrangler dev` without the
@@ -148,7 +209,7 @@ export function createEmailHTML(rawName, rawEmail, rawMessage) {
         <h3 style="color: #374151; margin-top: 0;">Contact Details:</h3>
         <p><strong>Name:</strong> ${name}</p>
         <p><strong>Email:</strong> <a href="mailto:${emailHref}" style="color: #2563eb;">${email}</a></p>
-        <p><strong>Date:</strong> ${new Date().toLocaleString()}</p>
+        <p><strong>Date:</strong> ${escapeHtml(formatTimestamp(new Date(), OWNER_TIME_ZONE))}</p>
       </div>
       
       <div style="background-color: #ffffff; padding: 20px; border: 1px solid #e5e7eb; border-radius: 8px;">
@@ -176,8 +237,7 @@ export function createAutoReplyHTML(rawName, rawMessage) {
   const name = escapeHtml(rawName);
   // Truncate before escaping so the 100-char budget counts visitor characters rather
   // than entity expansions — escaping first could cut an entity in half (`&am`).
-  const excerpt = String(rawMessage ?? '');
-  const message = escapeHtml(excerpt.length > 100 ? `${excerpt.slice(0, 100)}...` : excerpt);
+  const message = escapeHtml(excerptOf(rawMessage));
   return `
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px;">
       <h2 style="color: #2563eb; text-align: center; margin-bottom: 30px;">
@@ -192,7 +252,7 @@ export function createAutoReplyHTML(rawName, rawMessage) {
       
       <div style="background-color: #f8fafc; padding: 20px; border-radius: 8px; margin: 20px 0;">
         <h3 style="color: #374151; margin-top: 0;">Your Message Summary:</h3>
-        <p style="color: #6b7280; margin-bottom: 10px;"><strong>Submitted on:</strong> ${new Date().toLocaleString()}</p>
+        <p style="color: #6b7280; margin-bottom: 10px;"><strong>Submitted on:</strong> ${escapeHtml(formatTimestamp())}</p>
         <p style="color: #6b7280; font-style: italic;">"${message}"</p>
       </div>
       
@@ -233,7 +293,10 @@ export function createAutoReplyHTML(rawName, rawMessage) {
 // 2. Domain verification in Resend dashboard (completed)
 // 3. Proper error handling and logging
 //
-async function sendEmail(to, subject, html, text, hostname = 'aswincloud.com', env) {
+// `replyTo` is optional. The notification sets it to the visitor's address so that
+// pressing Reply in the mail client answers *them*; without it the reply went to
+// `from`, which is this site's own mailbox.
+async function sendEmail(to, subject, html, text, hostname = 'aswincloud.com', env, replyTo) {
   // `to` is the visitor's own address on the auto-reply, so every log line below
   // redacts it. See redactEmail for why.
   console.log('🚀 Starting email send process:', {
@@ -265,6 +328,16 @@ async function sendEmail(to, subject, html, text, hostname = 'aswincloud.com', e
 
   console.log('🌐 Production environment detected, proceeding with Resend');
 
+  // No key, no call. This used to fall back to a made-up placeholder key and send the
+  // request anyway — a guaranteed 401 from Resend, after shipping the visitor's name,
+  // address and message to a third party for nothing. Failing here reaches the same
+  // 502 + "email me directly" path, says what is actually wrong in the log, and keeps
+  // the submission inside the Worker.
+  if (!env?.RESEND_API_KEY) {
+    console.error('❌ RESEND_API_KEY is not configured — email not sent');
+    throw new Error('Email service is not configured');
+  }
+
   try {
     console.log('🌐 Making request to Resend API...');
 
@@ -275,6 +348,7 @@ async function sendEmail(to, subject, html, text, hostname = 'aswincloud.com', e
       subject: subject,
       html: html,
       text: text,
+      ...(replyTo ? { reply_to: replyTo } : {}),
     };
 
     // Log shape, not contents: the payload embeds the visitor's address and their
@@ -287,16 +361,16 @@ async function sendEmail(to, subject, html, text, hostname = 'aswincloud.com', e
       textLength: text.length,
     });
 
-    // You'll need to add your Resend API key as a secret
-    const RESEND_API_KEY = env.RESEND_API_KEY || 're_placeholder_key';
-
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${RESEND_API_KEY}`,
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
       },
       body: JSON.stringify(resendPayload),
+      // See RESEND_TIMEOUT_MS. Rejects with a TimeoutError, which the catch below
+      // logs and rethrows like any other failed send.
+      signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
     });
 
     console.log('📡 Resend API response received:', {
@@ -619,37 +693,38 @@ export async function handleContactForm(request, env) {
 
     // Send notification email to you
     const notificationHTML = createEmailHTML(name, email, message);
-    const notificationText = `
+    //
+    // The message is appended after plainText() rather than interpolated into the
+    // template: plainText strips each line's leading whitespace, and indentation a
+    // visitor typed (a code snippet, a list) is theirs to keep.
+    const notificationText = `${plainText(`
       New Portfolio Contact Form Submission
-      
+
       Name: ${name}
       Email: ${email}
-      Date: ${new Date().toLocaleString()}
-      
+      Date: ${formatTimestamp(new Date(), OWNER_TIME_ZONE)}
+
       Message:
-      ${message}
-      
-      Reply to: ${email}
-    `;
+    `)}\n${message}\n\nReply to: ${email}`;
 
     // Send auto-reply to the user
     const autoReplyHTML = createAutoReplyHTML(name, message);
-    const autoReplyText = `
+    const autoReplyText = plainText(`
       Hi ${name},
-      
+
       Thank you for contacting me through my portfolio website. I have received your message and will get back to you as soon as possible, usually within 24-48 hours.
-      
-      Your message was submitted on: ${new Date().toLocaleString()}
-      
+
+      Your message was submitted on: ${formatTimestamp()}
+
       In the meantime, feel free to check out my work on GitHub (https://github.com/Aswincloud) or connect with me on LinkedIn (https://www.linkedin.com/in/aswin4122001/).
-      
+
       Best regards,
       Aswin
       Software Engineer
-      
+
       ---
       This is an automated response. Please do not reply to this email directly.
-    `;
+    `);
 
     // Send both emails via Resend.
     // The visitor's name, address and message are deliberately not logged — they are
@@ -672,7 +747,10 @@ export async function handleContactForm(request, env) {
         notificationHTML,
         notificationText,
         request.headers.get('host') || 'aswincloud.com',
-        env
+        env,
+        // Reply goes to the visitor, not back to this mailbox. `email` is validated
+        // above: one address, no whitespace, no control characters.
+        email
       ),
       sendEmail(
         email,

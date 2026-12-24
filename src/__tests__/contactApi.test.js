@@ -23,6 +23,10 @@ import {
   isForeignOrigin,
   readBodyCapped,
   MAX_BODY_BYTES,
+  formatTimestamp,
+  excerptOf,
+  plainText,
+  RESEND_TIMEOUT_MS,
 } from '../../worker.js';
 
 /**
@@ -56,14 +60,21 @@ const muteLogs = () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
 };
 
+// Stands in for the Worker's RESEND_API_KEY binding. Not a credential — fetch is
+// stubbed above, so it is never sent anywhere; it only has to be non-empty, because the
+// Worker refuses to call the provider without one.
+const TEST_KEY = 'unit-test-placeholder';
+
 /** A Worker-shaped env with a rate limiter that always allows. */
 const allowingEnv = () => ({
   CONTACT_RATE_LIMIT: { limit: vi.fn(async () => ({ success: true })) },
+  RESEND_API_KEY: TEST_KEY,
 });
 
 /** A Worker-shaped env with a rate limiter that always denies. */
 const denyingEnv = () => ({
   CONTACT_RATE_LIMIT: { limit: vi.fn(async () => ({ success: false })) },
+  RESEND_API_KEY: TEST_KEY,
 });
 
 const contactRequest = (body, headers = {}) =>
@@ -685,7 +696,8 @@ describe('rate limiting', () => {
   });
 
   it('fails open when the binding is missing so a config regression cannot take the form down', async () => {
-    const response = await handleContactForm(contactRequest(validSubmission), {});
+    const env = { RESEND_API_KEY: TEST_KEY };
+    const response = await handleContactForm(contactRequest(validSubmission), env);
     expect(response.status).toBe(200);
     expect(fetchMock).toHaveBeenCalled();
   });
@@ -697,6 +709,7 @@ describe('rate limiting', () => {
           throw new Error('limiter unavailable');
         }),
       },
+      RESEND_API_KEY: TEST_KEY,
     };
     const response = await handleContactForm(contactRequest(validSubmission), env);
     expect(response.status).toBe(200);
@@ -827,5 +840,162 @@ describe('delivery outcome', () => {
 
     expect(trapped.status).toBe(real.status);
     expect(await trapped.text()).toBe(await real.text());
+  });
+});
+
+describe('formatTimestamp', () => {
+  const when = new Date('2026-01-02T21:40:00Z');
+
+  it('names the month and the zone, so the date cannot be misread', () => {
+    // Was toLocaleString(): "1/2/2026, 9:40:00 PM" — UTC, US order, and no label.
+    const text = formatTimestamp(when);
+    expect(text).toContain('2 Jan 2026');
+    expect(text).toContain('21:40');
+    expect(text).toContain('UTC');
+  });
+
+  it("formats in the requested zone for the owner's notification", () => {
+    // 21:40 UTC on the 2nd is 03:10 on the 3rd in India (UTC+5:30).
+    const text = formatTimestamp(when, 'Asia/Kolkata');
+    expect(text).toContain('3 Jan 2026');
+    expect(text).toContain('03:10');
+    expect(text).not.toContain('UTC');
+  });
+
+  it('is what both email bodies carry', () => {
+    vi.useFakeTimers({ now: when });
+    try {
+      expect(createAutoReplyHTML('Jane', 'Hello there')).toContain(formatTimestamp(when));
+      expect(createEmailHTML('Jane', 'jane@example.com', 'Hello there')).toContain(
+        formatTimestamp(when, 'Asia/Kolkata')
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('excerptOf', () => {
+  it('leaves a short message alone', () => {
+    expect(excerptOf('Hello')).toBe('Hello');
+    expect(excerptOf('x'.repeat(100))).toBe('x'.repeat(100));
+  });
+
+  it('truncates a long one and says so', () => {
+    expect(excerptOf('x'.repeat(101))).toBe(`${'x'.repeat(100)}...`);
+  });
+
+  it('never cuts an emoji in half', () => {
+    // 99 letters then an emoji: UTF-16 unit 100 is the first half of the pair, so
+    // slice(0, 100) ended the excerpt on a lone surrogate.
+    const excerpt = excerptOf(`${'x'.repeat(99)}😀 and the rest of the message`);
+    expect(excerpt).toBe(`${'x'.repeat(99)}😀...`);
+    expect(excerpt.isWellFormed()).toBe(true);
+  });
+
+  it('tolerates a missing message', () => {
+    expect(excerptOf(undefined)).toBe('');
+  });
+});
+
+describe('plainText', () => {
+  it('removes the indentation the template literal needed', () => {
+    expect(
+      plainText(`
+        Hi Jane,
+
+        Thanks.
+      `)
+    ).toBe('Hi Jane,\n\nThanks.');
+  });
+});
+
+describe('outbound email requests', () => {
+  beforeEach(muteLogs);
+
+  /** The two Resend payloads of one accepted submission, keyed by purpose. */
+  const sendAndCapture = async (submission = validSubmission, env = allowingEnv()) => {
+    const response = await handleContactForm(contactRequest(submission), env);
+    const payloads = fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body));
+    return {
+      response,
+      notification: payloads.find(payload => payload.to[0] === 'contact@aswincloud.com'),
+      autoReply: payloads.find(payload => payload.to[0] !== 'contact@aswincloud.com'),
+    };
+  };
+
+  it("sets the notification's Reply-To to the visitor", async () => {
+    // Without it, Reply in the mail client answered contact@aswincloud.com — the
+    // site's own mailbox — and the visitor never heard back.
+    const { notification } = await sendAndCapture({
+      ...validSubmission,
+      email: '  jane@example.com  ',
+    });
+    expect(notification.reply_to).toBe('jane@example.com');
+  });
+
+  it('leaves Reply-To off the auto-reply', async () => {
+    // That one is already addressed to the visitor; a reply to it should not be
+    // pointed anywhere a submitter chose.
+    const { autoReply } = await sendAndCapture();
+    expect(autoReply).not.toHaveProperty('reply_to');
+  });
+
+  it('sends plain-text parts without source-code indentation', async () => {
+    const { notification, autoReply } = await sendAndCapture();
+    expect(autoReply.text.startsWith('Hi Jane Doe,')).toBe(true);
+    expect(notification.text.startsWith('New Portfolio Contact Form Submission')).toBe(true);
+    for (const line of [...autoReply.text.split('\n'), ...notification.text.split('\n')]) {
+      expect(line).toBe(line.trimStart());
+    }
+  });
+
+  it("keeps the visitor's own line breaks and indentation in the notification", async () => {
+    const message = 'Steps:\n    1. profile it\n    2. fix the slow part';
+    const { notification } = await sendAndCapture({ ...validSubmission, message });
+    expect(notification.text).toContain(`Message:\n${message}\n\nReply to: jane@example.com`);
+  });
+
+  it('bounds how long it waits for the provider', async () => {
+    await sendAndCapture();
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+    }
+    expect(RESEND_TIMEOUT_MS).toBeLessThanOrEqual(15_000);
+  });
+
+  it('reports a provider timeout as an undelivered message, not a crash', async () => {
+    fetchMock.mockRejectedValue(new DOMException('The operation timed out.', 'TimeoutError'));
+    const { response } = await sendAndCapture();
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toMatchObject({ success: false, delivered: false });
+  });
+
+  it('does not call the provider at all when no API key is configured', async () => {
+    // It used to send the request anyway with a made-up key: a certain 401, after
+    // handing the visitor's details to a third party for nothing.
+    const env = allowingEnv();
+    delete env.RESEND_API_KEY;
+    const { response } = await sendAndCapture(validSubmission, env);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(response.status).toBe(502);
+    const body = await response.json();
+    expect(body).toMatchObject({ success: false, delivered: false });
+    expect(body.message).toContain('contact@aswincloud.com');
+  });
+
+  it('still skips the provider on preview deployments, key or no key', async () => {
+    const request = new Request('https://pr-12-aswin-portfolio.example.workers.dev/api/contact', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        host: 'pr-12-aswin-portfolio.example.workers.dev',
+      },
+      body: JSON.stringify(validSubmission),
+    });
+    const response = await handleContactForm(request, {});
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
   });
 });
