@@ -58,6 +58,40 @@ describe('collectInlineScriptHashes', () => {
     expect(before).not.toBe(after);
   });
 
+  // Found the hard way: a comment in index.html that mentioned "a static <script src>
+  // tag" made the scanner open a match at the comment and run to the next real
+  // `</script>`. The real inline script was swallowed and never hashed, so the built
+  // policy blocked it. To the HTML parser a comment is not markup.
+  describe('script tags that are only mentioned in an HTML comment', () => {
+    it('does not let one swallow the real script that follows', () => {
+      const html = '<!-- not a static <script src> tag any more -->\n<script>boot()</script>';
+      expect(collectInlineScriptHashes(html)).toEqual([sha256('boot()')]);
+    });
+
+    it('does not hash a whole commented-out script', () => {
+      const html = '<!-- <script>old()</script> --><script>current()</script>';
+      expect(collectInlineScriptHashes(html)).toEqual([sha256('current()')]);
+    });
+
+    it('still hashes a script that follows a comment which has already closed', () => {
+      const html = '<!-- Analytics --><script>a()</script><!-- Chat --><script>b()</script>';
+      expect(collectInlineScriptHashes(html)).toEqual([sha256('a()'), sha256('b()')]);
+    });
+
+    it('does not mistake `<!--` inside a script body for a comment', () => {
+      // Legal inside a script, and the hash must cover the body exactly as written.
+      const first = 'var s = "<!--";';
+      const html = `<script>${first}</script><script>b()</script>`;
+      expect(collectInlineScriptHashes(html)).toEqual([sha256(first), sha256('b()')]);
+    });
+
+    it('treats everything after an unterminated comment as comment', () => {
+      expect(collectInlineScriptHashes('<script>a()</script><!-- <script>b()</script>')).toEqual([
+        sha256('a()'),
+      ]);
+    });
+  });
+
   // HTML tag and attribute names are case-insensitive, so the scanner must be too.
   // A missed `<SCRIPT>` means a missing hash, which means CSP blocks a script the
   // build intended to allow.
