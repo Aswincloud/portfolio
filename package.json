@@ -38,12 +38,12 @@
     "size": "node scripts/bundle-size.js"
   },
   "dependencies": {
-    "lucide-react": "^1.91.0",
+    "lucide-react": "^1.94.0",
     "motion": "^13.1.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-intersection-observer": "^11.0.1",
-    "react-router-dom": "^7.18.7"
+    "react-router-dom": "^7.18.8"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
