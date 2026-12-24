@@ -135,18 +135,43 @@
 
     <script type="module" src="/src/main.jsx"></script>
 
-    <!-- Google Analytics -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-LH6QJZSFJR"></script>
+    <!-- Google Analytics.
+
+         Loaded by the block below rather than by a static script tag so that it
+         can be skipped: the privacy policy tells visitors that enabling "Do Not
+         Track" keeps analytics off, and a static tag loads regardless of what the
+         browser says. Global Privacy Control is honoured the same way — it is the
+         signal current browsers actually ship (Firefox and Safari have both
+         dropped the DNT setting).
+
+         `gtag` and `dataLayer` are defined either way. The error boundaries call
+         gtag() when it exists; with analytics off those calls land in an array
+         that nothing reads or sends, instead of each caller needing its own check.
+
+         The CSP hash for this block is computed from the built file — see
+         scripts/vite-plugin-security-headers.js — so editing it needs no other
+         change. -->
     <script>
       window.dataLayer = window.dataLayer || [];
       function gtag() {
         dataLayer.push(arguments);
       }
-      gtag('js', new Date());
-      gtag('config', 'G-LH6QJZSFJR', {
-        page_title: 'Aswin Portfolio',
-        page_location: window.location.href,
-      });
+      (function (d, n) {
+        var optedOut =
+          n.doNotTrack === '1' || window.doNotTrack === '1' || n.globalPrivacyControl === true;
+        if (optedOut) return;
+
+        gtag('js', new Date());
+        gtag('config', 'G-LH6QJZSFJR', {
+          page_title: 'Aswin Portfolio',
+          page_location: window.location.href,
+        });
+
+        var g = d.createElement('script');
+        g.async = true;
+        g.src = 'https://www.googletagmanager.com/gtag/js?id=G-LH6QJZSFJR';
+        d.head.appendChild(g);
+      })(document, navigator);
     </script>
 
     <!-- Chatwoot Live Chat (self-hosted). Hidden on /privacy and /terms via React Router (see Layout in src/App.jsx). -->

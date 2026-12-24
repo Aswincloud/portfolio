@@ -5,7 +5,7 @@
  * @description Main application component with routing and modular architecture
  */
 
-import React, { useEffect, lazy, Suspense } from 'react';
+import React, { useEffect, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import { MotionConfig } from 'motion/react';
 import Navigation from './components/Navigation.jsx';
@@ -28,13 +28,18 @@ import {
 import ScrollProgress from './components/ScrollProgress.jsx';
 import useRouteMeta from './hooks/useRouteMeta.js';
 import useRouteScroll from './hooks/useRouteScroll.js';
+import lazyWithReload from './utils/lazyWithReload.js';
 
 // Off-home routes are split into their own chunks — most visitors only ever
 // see the home page, so the legal pages and 404 shouldn't ride in the
 // first-paint bundle. They load on demand when their route is hit.
-const PrivacyPolicy = lazy(() => import('./components/PrivacyPolicy.jsx'));
-const TermsConditions = lazy(() => import('./components/TermsConditions.jsx'));
-const NotFound = lazy(() => import('./components/NotFound.jsx'));
+//
+// lazyWithReload rather than React.lazy: these chunk names change on every deploy,
+// and a tab that was open across one would otherwise hit the error screen the first
+// time it followed a link to any of them. See src/utils/lazyWithReload.js.
+const PrivacyPolicy = lazyWithReload(() => import('./components/PrivacyPolicy.jsx'), 'privacy');
+const TermsConditions = lazyWithReload(() => import('./components/TermsConditions.jsx'), 'terms');
+const NotFound = lazyWithReload(() => import('./components/NotFound.jsx'), 'not-found');
 
 const getBasename = () => import.meta.env.BASE_URL || '/';
 

@@ -58,6 +58,7 @@ const sha256 = source => `'sha256-${createHash('sha256').update(source, 'utf8').
  */
 export function collectInlineScriptHashes(html) {
   const hashes = [];
+  let lastScriptEnd = 0;
   // Matched against what the HTML parser actually treats as a script element, not the
   // narrowest spelling of one — a form this misses means a missing hash, and CSP then
   // blocks a script the build meant to allow.
@@ -68,6 +69,24 @@ export function collectInlineScriptHashes(html) {
   const scriptTag = /<script([^>]*)>([\s\S]*?)<\/script[\s>]/gi;
   let match;
   while ((match = scriptTag.exec(html)) !== null) {
+    // A `<script …>` spelled inside an HTML comment is prose, not an element. Without
+    // this, a comment such as "loaded here rather than by a static <script src> tag"
+    // opened a match that ran on to the *next* real `</script>`, swallowing that
+    // script: it was then skipped (the comment's "tag" had a src) or hashed together
+    // with the comment text, and either way the policy shipped without the hash the
+    // real script needed. Comments are tracked only between scripts — the search
+    // resumes after each element's end — so `<!--` inside a script body is never
+    // mistaken for one.
+    const commentStart = html.lastIndexOf('<!--', match.index);
+    if (commentStart !== -1 && commentStart >= lastScriptEnd) {
+      const commentEnd = html.indexOf('-->', commentStart + 4);
+      if (commentEnd === -1) break; // unterminated: the rest of the document is comment
+      if (commentEnd > match.index) {
+        scriptTag.lastIndex = commentEnd + 3;
+        continue;
+      }
+    }
+    lastScriptEnd = scriptTag.lastIndex;
     const [, attrs, body] = match;
     if (/\bsrc\s*=/i.test(attrs)) continue;
     if (/type\s*=\s*["']application\/ld\+json["']/i.test(attrs)) continue;

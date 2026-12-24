@@ -112,8 +112,15 @@ test.describe('Content-Security-Policy', () => {
       .toBe('all');
   });
 
-  test('SPA deep links are served the policy too', async ({ page }) => {
+  test('route documents are served the policy too', async ({ page }) => {
     const response = await page.goto(`${base}/privacy`, { waitUntil: 'load' });
+    // Its own document (dist/privacy/index.html), as in production — not the home
+    // page standing in for it. The inline scripts are the same, so the hashes in the
+    // one policy have to authorise this document as well.
+    expect(response.status()).toBe(200);
+    expect(await response.text()).toContain(
+      '<link rel="canonical" href="https://www.aswincloud.com/privacy"'
+    );
     const csp = response.headers()['content-security-policy'];
     expect(csp).toBeTruthy();
     expect(csp).toContain("object-src 'none'");
@@ -122,6 +129,21 @@ test.describe('Content-Security-Policy', () => {
     const scriptSrc = csp.split(';').find(d => d.trim().startsWith('script-src'));
     expect(scriptSrc).not.toContain("'unsafe-inline'");
     await expect(page.locator('#root > *').first()).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('an unknown path is a real 404 that still renders, under the policy', async ({ page }) => {
+    // not_found_handling = "404-page": dist/404.html with a 404 status. The document
+    // boots the same app, so its inline scripts need the same hashes — and a blocked
+    // one here would leave a visitor who mistyped a URL looking at an empty page.
+    let response;
+    const violations = await withViolations(page, async () => {
+      response = await page.goto(`${base}/no-such-page`, { waitUntil: 'load' });
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15_000 });
+      await page.waitForTimeout(1000);
+    });
+    expect(response.status()).toBe(404);
+    expect(response.headers()['content-security-policy']).toBeTruthy();
+    expect(violations, `CSP violations:\n${violations.join('\n')}`).toEqual([]);
   });
 
   test('security headers are present on asset responses', async ({ request }) => {

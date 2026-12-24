@@ -44,6 +44,31 @@ describe('useErrorReporting', () => {
     expect(() => renderHook(() => useErrorReporting())).not.toThrow();
   });
 
+  it('records a real number for time-to-interactive', () => {
+    // A PerformanceNavigationTiming entry has no `navigationStart` (that belonged to
+    // the legacy performance.timing), so subtracting it made this NaN — stored as
+    // null — in every report.
+    vi.spyOn(performance, 'getEntriesByType').mockImplementation(type =>
+      type === 'navigation'
+        ? [
+            {
+              startTime: 0,
+              domInteractive: 412.5,
+              domContentLoadedEventStart: 420,
+              domContentLoadedEventEnd: 421,
+              loadEventStart: 600,
+              loadEventEnd: 601,
+            },
+          ]
+        : []
+    );
+    const { result } = renderHook(() => useErrorReporting());
+    act(() => {
+      result.current.reportError(new Error('boom'), { silent: true });
+    });
+    expect(stored()[0].performance.domInteractive).toBe(412.5);
+  });
+
   it('starts from an empty history with zeroed stats', () => {
     const { result } = renderHook(() => useErrorReporting());
     expect(result.current.errorStats).toEqual({

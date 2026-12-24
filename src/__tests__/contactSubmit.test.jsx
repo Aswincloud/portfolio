@@ -79,6 +79,12 @@ describe('contact form submission outcomes', () => {
       arrange: mock => mock.mockRejectedValue(new TypeError('Failed to fetch')),
     },
     {
+      label: 'the request stalled until the form gave up waiting',
+      // What AbortSignal.timeout() rejects a fetch with.
+      arrange: mock =>
+        mock.mockRejectedValue(new DOMException('The operation timed out.', 'TimeoutError')),
+    },
+    {
       label: 'the Worker could not deliver the email (502)',
       arrange: mock =>
         mock.mockResolvedValue(json({ success: false, delivered: false, message: 'nope' }, 502)),
@@ -140,6 +146,18 @@ describe('contact form submission outcomes', () => {
       await waitFor(() => expect(failureAlert()).not.toBeNull());
       expect(screen.getByRole('button', { name: /send message/i })).not.toBeDisabled();
     });
+  });
+
+  it('puts a time limit on the request so a stalled connection cannot hang the form', async () => {
+    // fetch never settles on its own when a connection stalls; without a signal the
+    // button stayed on "Sending…" and disabled until the page was reloaded.
+    fetchMock.mockResolvedValue(json({ success: true, delivered: true, message: 'ok' }));
+    await submit();
+
+    await waitFor(() => expect(successText()).not.toBeNull());
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(init.signal.aborted).toBe(false);
   });
 
   describe('the mailto fallback', () => {

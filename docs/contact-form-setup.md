@@ -57,8 +57,8 @@ which is the correct outcome for an unreachable API.
 
 `wrangler dev` runs on `localhost`, which is not a preview hostname, so a
 submission there does call Resend. Without a `RESEND_API_KEY` in `.dev.vars`
-the send is rejected and the form reports the failure; with one, real email is
-sent.
+the Worker refuses to send (nothing leaves the machine) and the form reports
+the failure; with one, real email is sent.
 
 ## Tests
 

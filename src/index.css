@@ -683,3 +683,106 @@
     animation-timing-function: ease;
   }
 }
+
+/* ── Print / "Save as PDF" ──────────────────────────────────────────────────
+   Printing this page used to produce the hero followed by blank sheets, for two
+   independent reasons:
+
+   1. Every section below the hero starts at `opacity: 0` and is revealed by an
+      IntersectionObserver as it scrolls into view. Print lays the whole document
+      out at once without scrolling, so anything not yet seen stayed invisible.
+   2. The palette is light text on a dark canvas, and browsers drop backgrounds
+      when printing by default — leaving near-white text on white paper.
+
+   So: force everything visible, flatten to dark-on-white, and drop what has no
+   meaning on paper (the fixed nav, which would otherwise repeat over the content
+   of every sheet; the form; the chat launcher; decorative layers).
+
+   Unlayered and `!important` on purpose. motion writes opacity and transform as
+   inline styles, and an important stylesheet declaration is the only thing that
+   outranks a normal inline one. Everything here is inside `@media print`, so
+   none of it can reach the screen. */
+@media print {
+  @page {
+    margin: 1.5cm;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    color: #111 !important;
+    /* .gradient-text paints its glyphs with a clipped background and a
+       transparent fill; with the background gone the words would vanish. */
+    -webkit-text-fill-color: currentColor !important;
+    background: transparent !important;
+    border-color: #d4d4d8 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    filter: none !important;
+    backdrop-filter: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+
+  /* Chrome that only makes sense on a screen. `div[aria-hidden]` is the
+     decorative layers (backdrops, glows, the scroll-progress bars) and the
+     honeypot wrapper; icons are <svg aria-hidden> and are deliberately kept. */
+  nav,
+  form,
+  /* The form's card, which would otherwise print as an empty box. */
+  .card-surface:has(> form),
+  button,
+  /* In-page jumps: "Get in touch", "Scroll", "Back to top". */
+  a[href^='#'],
+  div[aria-hidden='true'],
+  .woot-widget-holder,
+  .woot--bubble-holder,
+  .woot-widget-bubble,
+  #cw-widget-holder,
+  #cw-bubble-holder {
+    display: none !important;
+  }
+
+  /* The hero is a full viewport tall on screen; on paper that is a mostly empty
+     first sheet. Sections likewise carry screen-sized vertical padding. */
+  #home {
+    min-height: 0 !important;
+  }
+
+  section {
+    padding-block: 1.25rem !important;
+  }
+
+  /* Keep a card on one sheet, and a heading with what it introduces. */
+  .card-surface,
+  li {
+    break-inside: avoid;
+  }
+
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+
+  /* A link on paper is only useful if its address is. External ones only —
+     a mailto: link with visible text already shows its destination, so of those
+     only the labelled icon-only ones qualify. (The icon-only social
+     links are fixed-size squares that cannot hold one: the hero's row is
+     `print:hidden`, and the footer's copy is unboxed with `print:` utilities
+     so the address has somewhere to go.) */
+  main a[href^='http']::after,
+  main a[href^='mailto:'][aria-label]::after {
+    content: ' (' attr(href) ')';
+    font-size: 0.8em;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+  }
+}

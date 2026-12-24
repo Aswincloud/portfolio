@@ -51,7 +51,7 @@ const Footer = () => {
             <p className='mt-4 text-sm leading-relaxed text-slate-400'>
               Performance engineer by day, one-person ops team by night. Pondicherry, India.
             </p>
-            <div className='mt-5 flex items-center gap-2.5'>
+            <div className='mt-5 flex items-center gap-2.5 print:flex-col print:items-start'>
               {SOCIALS.map(social => (
                 <a
                   key={social.label}
@@ -63,7 +63,7 @@ const Footer = () => {
                       ? `${social.label} (opens in a new tab)`
                       : social.label
                   }
-                  className='flex h-10 w-10 items-center justify-center rounded-lg border border-hairline bg-surface text-slate-400 transition-colors hover:border-brand-500/40 hover:text-brand-300'
+                  className='flex h-10 w-10 items-center justify-center rounded-lg border border-hairline bg-surface text-slate-400 transition-colors hover:border-brand-500/40 hover:text-brand-300 print:h-auto print:w-auto print:gap-2 print:border-0'
                 >
                   <social.icon size={18} />
                 </a>
