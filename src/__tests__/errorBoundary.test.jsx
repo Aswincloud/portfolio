@@ -56,6 +56,36 @@ describe('ErrorBoundary', () => {
     expect(screen.queryByText('child rendered')).not.toBeInTheDocument();
   });
 
+  it('does not claim that anyone has been notified', () => {
+    // The fallback used to say "our team has been notified". This is a one-person
+    // site and nothing pages anyone; the screen should only promise what happens.
+    render(
+      <ErrorBoundary>
+        <Boom />
+      </ErrorBoundary>
+    );
+    expect(screen.queryByText(/team|notified/i)).not.toBeInTheDocument();
+  });
+
+  it('announces itself, and only fills the screen when it replaces the page', () => {
+    // A component-level boundary (the nav's) fails inside a page that still works;
+    // a full-height fallback there pushed that page a whole screen down.
+    const { unmount } = render(
+      <ErrorBoundary level='component'>
+        <Boom />
+      </ErrorBoundary>
+    );
+    expect(screen.getByRole('alert').className).not.toMatch(/min-h-/);
+    unmount();
+
+    render(
+      <ErrorBoundary level='page'>
+        <Boom />
+      </ErrorBoundary>
+    );
+    expect(screen.getByRole('alert').className).toMatch(/min-h-dvh/);
+  });
+
   it('labels the failure with the component name it was given', () => {
     render(
       <ErrorBoundary fallbackComponent='Projects'>

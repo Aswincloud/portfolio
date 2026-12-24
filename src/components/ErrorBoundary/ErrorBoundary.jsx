@@ -240,22 +240,34 @@ User Agent: ${navigator.userAgent}
       const { error, errorInfo, errorId, isRetrying, showDetails, copied } = this.state;
       const { level = 'component', fallbackComponent = 'Component' } = this.props;
 
+      // The site's own palette, not the light red-on-white card this used to be: a
+      // white full-screen panel in the middle of a dark site read as a second,
+      // broken website. Page- and app-level fallbacks replace the whole view, so
+      // they fill it and clear the fixed nav (pt-24); a component-level one sits
+      // inside a page that is otherwise still working, so it only takes the room
+      // it needs instead of pushing that page a full screen down.
+      const frame =
+        level === 'component'
+          ? 'flex justify-center px-4 py-6'
+          : 'flex min-h-dvh items-center justify-center bg-ink px-4 pb-12 pt-24';
+
       return (
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className='min-h-screen bg-linear-to-br from-red-50 via-white to-orange-50 flex items-center justify-center p-4'
+          className={frame}
+          role='alert'
         >
-          <div className='max-w-2xl w-full bg-white rounded-3xl shadow-2xl border border-red-100 overflow-hidden'>
+          <div className='card-surface w-full max-w-2xl overflow-hidden'>
             {/* Header */}
-            <div className='bg-linear-to-r from-red-500 to-orange-500 p-6 text-white'>
+            <div className='border-b border-hairline bg-red-500/10 p-6 text-white'>
               <div className='flex items-center space-x-4'>
-                <div className='p-3 bg-white/20 rounded-full'>
-                  <AlertTriangle size={32} />
+                <div className='rounded-full border border-red-500/30 bg-red-500/10 p-3 text-red-300'>
+                  <AlertTriangle size={32} aria-hidden='true' />
                 </div>
                 <div>
                   <h1 className='text-2xl font-bold'>Oops! Something went wrong</h1>
-                  <p className='text-red-100 mt-1'>
+                  <p className='mt-1 text-slate-300'>
                     {level === 'app' ? 'Application Error' : `${fallbackComponent} Error`}
                   </p>
                 </div>
@@ -265,15 +277,16 @@ User Agent: ${navigator.userAgent}
             {/* Content */}
             <div className='p-8'>
               <div className='text-center mb-8'>
-                <div className='inline-flex items-center space-x-2 bg-red-100 text-red-800 px-4 py-2 rounded-full text-sm font-medium mb-4'>
+                <div className='mb-4 inline-flex max-w-full items-center space-x-2 rounded-full border border-red-500/30 bg-red-500/10 px-4 py-2 font-mono text-xs font-medium text-red-300'>
                   <Bug size={16} />
-                  <span>Error ID: {errorId}</span>
+                  <span className='break-all'>Error ID: {errorId}</span>
                 </div>
 
-                <p className='text-gray-600 text-lg leading-relaxed'>
-                  We encountered an unexpected error. This has been automatically logged and our
-                  team has been notified. You can try refreshing the page or returning to the
-                  homepage.
+                {/* Says only what is true. This used to promise that "our team has
+                    been notified": there is no team, and nothing pages anyone. */}
+                <p className='text-lg leading-relaxed text-slate-400'>
+                  This part of the site hit an unexpected error. You can try again, refresh the
+                  page, or go back to the homepage.
                 </p>
               </div>
 
@@ -284,7 +297,7 @@ User Agent: ${navigator.userAgent}
                   whileTap={{ scale: 0.98 }}
                   onClick={this.handleRetry}
                   disabled={isRetrying}
-                  className='flex-1 flex items-center justify-center space-x-3 bg-linear-to-r from-blue-500 to-purple-600 text-white px-6 py-4 rounded-2xl font-semibold shadow-lg hover:shadow-xl transition-all duration-200 disabled:opacity-50'
+                  className='flex flex-1 items-center justify-center space-x-3 rounded-xl bg-linear-to-r from-brand-500 to-cyan-500 text-ink px-6 py-4 font-semibold shadow-lg shadow-brand-500/20 disabled:opacity-50'
                 >
                   <RefreshCw size={20} className={isRetrying ? 'animate-spin' : ''} />
                   <span>{isRetrying ? 'Retrying...' : 'Try Again'}</span>
@@ -294,7 +307,7 @@ User Agent: ${navigator.userAgent}
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.98 }}
                   onClick={this.handleGoHome}
-                  className='flex-1 flex items-center justify-center space-x-3 bg-linear-to-r from-green-500 to-teal-600 text-white px-6 py-4 rounded-2xl font-semibold shadow-lg hover:shadow-xl transition-all duration-200'
+                  className='flex flex-1 items-center justify-center space-x-3 rounded-xl border border-hairline bg-surface-2 text-slate-200 hover:border-brand-500/40 hover:text-white transition-colors px-6 py-4 font-semibold'
                 >
                   <Home size={20} />
                   <span>Go Home</span>
@@ -307,7 +320,7 @@ User Agent: ${navigator.userAgent}
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.98 }}
                   onClick={this.handleRefresh}
-                  className='flex-1 flex items-center justify-center space-x-3 bg-gray-100 text-gray-700 px-6 py-3 rounded-xl font-medium hover:bg-gray-200 transition-colors'
+                  className='flex flex-1 items-center justify-center space-x-3 rounded-xl border border-hairline bg-surface-2 text-slate-200 hover:border-brand-500/40 hover:text-white transition-colors px-6 py-3 font-medium'
                 >
                   <RefreshCw size={18} />
                   <span>Refresh Page</span>
@@ -317,7 +330,7 @@ User Agent: ${navigator.userAgent}
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.98 }}
                   onClick={this.handleCopyError}
-                  className='flex-1 flex items-center justify-center space-x-3 bg-gray-100 text-gray-700 px-6 py-3 rounded-xl font-medium hover:bg-gray-200 transition-colors'
+                  className='flex flex-1 items-center justify-center space-x-3 rounded-xl border border-hairline bg-surface-2 text-slate-200 hover:border-brand-500/40 hover:text-white transition-colors px-6 py-3 font-medium'
                 >
                   {copied ? <CheckCircle2 size={18} /> : <Copy size={18} />}
                   <span>{copied ? 'Copied!' : 'Copy Error'}</span>
@@ -325,12 +338,13 @@ User Agent: ${navigator.userAgent}
               </div>
 
               {/* Error Details Toggle */}
-              <div className='border-t pt-6'>
+              <div className='border-t border-hairline pt-6'>
                 <motion.button
                   whileHover={{ scale: 1.01 }}
                   whileTap={{ scale: 0.99 }}
                   onClick={() => this.setState({ showDetails: !showDetails })}
-                  className='flex items-center justify-center space-x-2 text-gray-500 hover:text-gray-700 transition-colors mx-auto'
+                  className='mx-auto flex items-center justify-center space-x-2 text-slate-400 transition-colors hover:text-white'
+                  aria-expanded={showDetails}
                 >
                   <Bug size={16} />
                   <span>{showDetails ? 'Hide' : 'Show'} Technical Details</span>
@@ -340,26 +354,26 @@ User Agent: ${navigator.userAgent}
                   <motion.div
                     initial={{ opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: 'auto' }}
-                    className='mt-6 bg-gray-50 rounded-xl p-6 border border-gray-200'
+                    className='mt-6 rounded-xl border border-hairline bg-surface-2 p-6'
                   >
-                    <h3 className='font-semibold text-gray-800 mb-4'>Error Details</h3>
+                    <h2 className='mb-4 font-semibold text-white'>Error Details</h2>
                     <div className='space-y-4 text-sm'>
                       <div>
-                        <span className='font-medium text-gray-600'>Message:</span>
-                        <p className='text-gray-800 font-mono bg-white p-2 rounded-sm mt-1'>
+                        <span className='font-medium text-slate-400'>Message:</span>
+                        <p className='mt-1 rounded-sm bg-ink p-2 font-mono break-words text-slate-200'>
                           {error?.message || 'Unknown error'}
                         </p>
                       </div>
                       <div>
-                        <span className='font-medium text-gray-600'>Stack Trace:</span>
-                        <pre className='text-gray-800 font-mono bg-white p-2 rounded-sm mt-1 overflow-x-auto text-xs'>
+                        <span className='font-medium text-slate-400'>Stack Trace:</span>
+                        <pre className='mt-1 rounded-sm bg-ink p-2 font-mono text-xs break-words whitespace-pre-wrap text-slate-200'>
                           {error?.stack || 'No stack trace available'}
                         </pre>
                       </div>
                       {errorInfo?.componentStack && (
                         <div>
-                          <span className='font-medium text-gray-600'>Component Stack:</span>
-                          <pre className='text-gray-800 font-mono bg-white p-2 rounded-sm mt-1 overflow-x-auto text-xs'>
+                          <span className='font-medium text-slate-400'>Component Stack:</span>
+                          <pre className='mt-1 rounded-sm bg-ink p-2 font-mono text-xs break-words whitespace-pre-wrap text-slate-200'>
                             {errorInfo.componentStack}
                           </pre>
                         </div>
@@ -370,15 +384,13 @@ User Agent: ${navigator.userAgent}
               </div>
 
               {/* Support Link */}
-              <div className='text-center mt-8 pt-6 border-t'>
-                <p className='text-gray-500 text-sm mb-3'>
-                  If this issue persists, please contact support
-                </p>
+              <div className='mt-8 border-t border-hairline pt-6 text-center'>
+                <p className='mb-3 text-sm text-slate-400'>If it keeps happening, let me know:</p>
                 <motion.a
                   whileHover={{ scale: 1.05 }}
                   whileTap={{ scale: 0.95 }}
                   href='mailto:contact@aswincloud.com'
-                  className='inline-flex items-center space-x-2 text-blue-600 hover:text-blue-800 font-medium'
+                  className='inline-flex items-center space-x-2 font-medium text-brand-300 underline underline-offset-2 hover:text-brand-200'
                 >
                   <ExternalLink size={16} />
                   <span>contact@aswincloud.com</span>
