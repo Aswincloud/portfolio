@@ -15,6 +15,7 @@
  */
 
 import { useEffect, useRef } from 'react';
+import { scrollBehavior } from '../utils/scrollBehavior.js';
 import { useLocation, useNavigationType } from 'react-router-dom';
 
 // Keep in step with HEADER_OFFSET in usePageTransitions.js and
@@ -55,7 +56,7 @@ const keepAligned = el => {
   const observer = new ResizeObserver(() => {
     if (el.offsetTop === lastTop) return;
     lastTop = el.offsetTop;
-    window.scrollTo({ top: lastTop - HEADER_OFFSET, behavior: 'smooth' });
+    window.scrollTo({ top: lastTop - HEADER_OFFSET, behavior: scrollBehavior() });
   });
   observer.observe(document.body);
 
@@ -89,7 +90,7 @@ export const useRouteScroll = () => {
       const attempt = (tries = 0) => {
         const el = document.getElementById(hash.slice(1));
         if (el) {
-          window.scrollTo({ top: el.offsetTop - HEADER_OFFSET, behavior: 'smooth' });
+          window.scrollTo({ top: el.offsetTop - HEADER_OFFSET, behavior: scrollBehavior() });
           stopSettling = keepAligned(el);
         } else if (tries < MAX_HASH_ATTEMPTS) {
           raf = requestAnimationFrame(() => attempt(tries + 1));

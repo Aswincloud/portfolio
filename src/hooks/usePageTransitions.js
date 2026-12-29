@@ -7,6 +7,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { scrollBehavior } from '../utils/scrollBehavior.js';
 
 // Every section the nav can point at, in document order. ApproachBand is
 // deliberately absent: it has no id and is not a nav destination.
@@ -83,7 +84,7 @@ export const usePageTransitions = () => {
     // Set it immediately rather than waiting for the observer, so the nav
     // responds on click instead of part-way through the smooth scroll.
     setCurrentSection(sectionId);
-    window.scrollTo({ top: element.offsetTop - HEADER_OFFSET, behavior: 'smooth' });
+    window.scrollTo({ top: element.offsetTop - HEADER_OFFSET, behavior: scrollBehavior() });
   }, []);
 
   return { currentSection, navigateToSection };
