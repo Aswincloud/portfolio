@@ -16,6 +16,10 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  // Every API answer is about one request at one moment — a submission outcome, a
+  // rate-limit verdict, a health timestamp. None of it should be replayed from a
+  // browser or intermediary cache to a later request.
+  'Cache-Control': 'no-store',
 };
 
 // Attach the security headers above to a Response, in place.
@@ -154,6 +158,44 @@ export function plainText(body) {
     .trim();
 }
 
+/**
+ * True when text contains something a mail client would turn into a link: a URL
+ * scheme, a `www.` prefix, or a bare `name.tld`.
+ *
+ * Used only for the auto-reply — see autoReplyContent. Deliberately broad: a false
+ * positive costs a courtesy email its quoted excerpt or first-name greeting, a false
+ * negative puts a clickable destination of a stranger's choosing in mail signed by
+ * this domain. NFKC first, so full-width and other compatibility forms of `.` and
+ * `/` are judged as the ASCII they render like.
+ *
+ * The pattern has no nested or overlapping quantifiers, so it runs in linear time.
+ */
+export function looksLikeLink(text) {
+  return /:\/\/|www\.|[a-z0-9]\.[a-z]{2}/i.test(String(text ?? '').normalize('NFKC'));
+}
+
+/**
+ * What the auto-reply may repeat back of what was submitted.
+ *
+ * The auto-reply is the one email here that goes to an address the *submitter*
+ * chooses, from this domain, with this domain's signature. Whatever it quotes is
+ * therefore text a stranger can have delivered to any inbox under the site's name.
+ * Escaping (see escapeHtml) stops that text being markup, but mail clients link
+ * bare URLs in plain text on their own — so a "name" or message carrying an address
+ * would still arrive as a working link in a message that looks like it is from here.
+ *
+ * So text that looks like a link is not echoed: the greeting falls back to a generic
+ * one and the excerpt is left out. A genuine visitor still gets their confirmation,
+ * and the full submission still reaches the owner's notification untouched.
+ */
+export function autoReplyContent(name, message) {
+  const excerpt = excerptOf(message);
+  return {
+    greetingName: looksLikeLink(name) ? 'there' : name,
+    excerpt: looksLikeLink(excerpt) ? null : excerpt,
+  };
+}
+
 // How long to wait for Resend before giving up. Without a bound the Worker holds the
 // visitor's request open until the platform kills it, and the form sits on "Sending…"
 // with no outcome. Ten seconds is far beyond a healthy response and well inside the
@@ -261,10 +303,16 @@ export function createEmailHTML(rawName, rawEmail, rawMessage) {
 // This one is delivered to the address the submitter supplied, so unescaped input here
 // would let anyone forge HTML in a message sent from this domain.
 export function createAutoReplyHTML(rawName, rawMessage) {
-  const name = escapeHtml(rawName);
-  // Truncate before escaping so the 100-char budget counts visitor characters rather
-  // than entity expansions — escaping first could cut an entity in half (`&am`).
-  const message = escapeHtml(excerptOf(rawMessage));
+  // Which parts of the submission are repeated at all — see autoReplyContent.
+  const { greetingName, excerpt } = autoReplyContent(rawName, rawMessage);
+  const name = escapeHtml(greetingName);
+  // Truncate before escaping (autoReplyContent already has) so the 100-char budget
+  // counts visitor characters rather than entity expansions — escaping first could
+  // cut an entity in half (`&am`).
+  const quoted =
+    excerpt === null
+      ? ''
+      : `<p style="color: #6b7280; font-style: italic;">"${escapeHtml(excerpt)}"</p>`;
   return `
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px;">
       <h2 style="color: #2563eb; text-align: center; margin-bottom: 30px;">
@@ -280,7 +328,7 @@ export function createAutoReplyHTML(rawName, rawMessage) {
       <div style="background-color: #f8fafc; padding: 20px; border-radius: 8px; margin: 20px 0;">
         <h3 style="color: #374151; margin-top: 0;">Your Message Summary:</h3>
         <p style="color: #6b7280; margin-bottom: 10px;"><strong>Submitted on:</strong> ${escapeHtml(formatTimestamp())}</p>
-        <p style="color: #6b7280; font-style: italic;">"${message}"</p>
+        ${quoted}
       </div>
       
       <p style="font-size: 16px; line-height: 1.6; color: #374151;">
@@ -531,6 +579,13 @@ function addCorsHeaders(response, request, methods = 'GET, POST, OPTIONS') {
   return response;
 }
 
+// The methods each endpoint answers, as its `Allow` header would list them.
+// A Map, not an object literal: it is looked up with the request's own pathname.
+const API_METHODS = new Map([
+  ['/api/contact', 'POST, OPTIONS'],
+  ['/api/health', 'GET, OPTIONS'],
+]);
+
 // Helper function to handle API routes
 export async function handleApiRoutes(pathname, request, env) {
   if (pathname === '/api/contact' && request.method === 'POST') {
@@ -560,6 +615,17 @@ export async function handleApiRoutes(pathname, request, env) {
       response.headers.set('Access-Control-Max-Age', '86400');
     }
     return response;
+  }
+
+  // A real endpoint, asked with a method it does not take. Say so, and say which it
+  // does: these used to fall through to the generic 404, which told a client that
+  // had only got the verb wrong that the endpoint did not exist.
+  const allowed = API_METHODS.get(pathname);
+  if (allowed) {
+    const response = jsonResponse({ success: false, message: 'Method not allowed' }, 405, {
+      Allow: allowed,
+    });
+    return addCorsHeaders(response, request, allowed);
   }
 
   return null; // Not an API route
@@ -672,7 +738,9 @@ export async function handleContactForm(request, env) {
       return jsonResponse({ success: false, message: 'All fields are required' }, 400);
     }
 
-    if (!isValidEmail(email) || email.length > LIMITS.email.max || /\p{Cc}/u.test(email)) {
+    // Length first: the pattern in isValidEmail is fine on an address-sized string, and
+    // there is no reason to run it over anything up to the 16 KB body cap.
+    if (email.length > LIMITS.email.max || !isValidEmail(email) || /\p{Cc}/u.test(email)) {
       return jsonResponse({ success: false, message: 'Invalid email address' }, 400);
     }
 
@@ -741,7 +809,7 @@ export async function handleContactForm(request, env) {
     // Send auto-reply to the user
     const autoReplyHTML = createAutoReplyHTML(name, message);
     const autoReplyText = plainText(`
-      Hi ${name},
+      Hi ${autoReplyContent(name, message).greetingName},
 
       Thank you for contacting me through my portfolio website. I have received your message and will get back to you as soon as possible, usually within 24-48 hours.
 

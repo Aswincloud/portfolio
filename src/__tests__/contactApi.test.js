@@ -28,7 +28,10 @@ import {
   plainText,
   RESEND_TIMEOUT_MS,
   recipientKey,
+  looksLikeLink,
+  autoReplyContent,
 } from '../../worker.js';
+import worker from '../../worker.js';
 
 /**
  * Stub the Resend call for every test in this file.
@@ -1070,5 +1073,179 @@ describe('outbound email requests', () => {
     const response = await handleContactForm(request, {});
     expect(fetchMock).not.toHaveBeenCalled();
     expect(response.status).toBe(200);
+  });
+});
+
+describe('what the auto-reply repeats back', () => {
+  beforeEach(muteLogs);
+
+  // The auto-reply goes to whatever address the submitter typed, from this domain.
+  // Anything it quotes is text a stranger can have delivered under the site's name.
+
+  it('recognises the forms a mail client turns into a link', () => {
+    for (const text of [
+      'see https://example.test/offer',
+      'HTTP://EXAMPLE.TEST',
+      'www.example.test',
+      'visit example.test today',
+      'write to someone@example.test',
+      // Full-width stop and solidus: rendered, and linked, like their ASCII forms.
+      'example．test',
+      'https:／／example',
+    ]) {
+      expect(looksLikeLink(text), text).toBe(true);
+    }
+  });
+
+  it('leaves ordinary names and sentences alone', () => {
+    for (const text of [
+      'Jane Doe',
+      'J. R. R. Tolkien',
+      "Zoë O'Brien-Smith",
+      'Hello, I would like to talk about a project.',
+      'Budget is 3.5k, e.g. for a landing page. Thanks!',
+      `${'a'.repeat(100)}...`,
+      '',
+      null,
+      undefined,
+    ]) {
+      expect(looksLikeLink(text), String(text)).toBe(false);
+    }
+  });
+
+  it('answers in linear time on input built to make a pattern backtrack', () => {
+    const started = performance.now();
+    looksLikeLink(`${'a.'.repeat(50_000)}!`);
+    looksLikeLink(`${'www'.repeat(50_000)}`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('greets by name and quotes the message when neither looks like a link', () => {
+    expect(autoReplyContent('Jane Doe', 'Short message.')).toEqual({
+      greetingName: 'Jane Doe',
+      excerpt: 'Short message.',
+    });
+  });
+
+  it('does not repeat a name that looks like a link', () => {
+    const html = createAutoReplyHTML('Claim at example.test/win', 'A normal message body here.');
+    expect(html).toContain('Hi there,');
+    expect(html).not.toContain('example.test');
+    expect(html).toContain('A normal message body here.');
+  });
+
+  it('does not quote an excerpt that looks like a link', () => {
+    const html = createAutoReplyHTML('Jane', 'Go to https://example.test/win right now');
+    expect(html).toContain('Hi Jane,');
+    expect(html).not.toContain('example.test');
+    // The block itself stays, with its timestamp, so the email still reads whole.
+    expect(html).toContain('Submitted on:');
+    expect(html).not.toContain('""');
+  });
+
+  it('judges the excerpt that would be quoted, not text past the cut', () => {
+    const message = `${'Plain words only. '.repeat(8)}https://example.test`;
+    const { excerpt } = autoReplyContent('Jane', message);
+    expect(excerpt).not.toBeNull();
+    expect(excerpt).not.toContain('example');
+  });
+
+  it('applies to both parts of the auto-reply, and leaves the notification complete', async () => {
+    const submission = {
+      name: 'Prize at example.test',
+      email: 'jane@example.com',
+      message: 'Collect it from https://example.test/win before midnight.',
+    };
+    await handleContactForm(contactRequest(submission), allowingEnv());
+    const payloads = fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body));
+    const notification = payloads.find(payload => payload.to[0] === 'contact@aswincloud.com');
+    const autoReply = payloads.find(payload => payload.to[0] !== 'contact@aswincloud.com');
+
+    expect(autoReply.text.startsWith('Hi there,')).toBe(true);
+    expect(autoReply.text).not.toContain('example.test');
+    expect(autoReply.html).not.toContain('example.test');
+
+    // The owner still sees exactly what was sent.
+    expect(notification.text).toContain(submission.name);
+    expect(notification.text).toContain(submission.message);
+    expect(notification.subject).toContain(submission.name);
+  });
+});
+
+describe('email validation order', () => {
+  beforeEach(muteLogs);
+
+  it('refuses an over-long address without running any pattern over it', async () => {
+    // Shaped to be slow for the address pattern: one long dotted run, then a second
+    // "@" that makes every candidate split fail. Sized to fit under the body cap.
+    // Asserted on what was matched rather than on a stopwatch, so it cannot flake.
+    const email = `a@${'a.'.repeat(6000)}@`;
+    const matched = vi.spyOn(RegExp.prototype, 'test');
+    const response = await handleContactForm(
+      contactRequest({ ...validSubmission, email }),
+      allowingEnv()
+    );
+    const sawTheAddress = matched.mock.calls.some(([input]) => input === email);
+    matched.mockRestore();
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).message).toBe('Invalid email address');
+    expect(sawTheAddress).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('API responses', () => {
+  beforeEach(muteLogs);
+
+  const call = (path, init) =>
+    worker.fetch(new Request(`https://aswincloud.com${path}`, init), allowingEnv());
+
+  it('answers 405 with Allow when an endpoint is asked with the wrong method', async () => {
+    const contact = await call('/api/contact');
+    expect(contact.status).toBe(405);
+    expect(contact.headers.get('Allow')).toBe('POST, OPTIONS');
+    expect(await contact.json()).toEqual({ success: false, message: 'Method not allowed' });
+
+    const health = await call('/api/health', { method: 'POST' });
+    expect(health.status).toBe(405);
+    expect(health.headers.get('Allow')).toBe('GET, OPTIONS');
+  });
+
+  it('sends nothing and spends no quota on a wrong-method request', async () => {
+    const env = allowingEnv();
+    await worker.fetch(
+      new Request('https://aswincloud.com/api/contact', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(validSubmission),
+      }),
+      env
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(env.CONTACT_RATE_LIMIT.limit).not.toHaveBeenCalled();
+  });
+
+  it('still answers 404 for a path that is not an endpoint', async () => {
+    expect((await call('/api/nope')).status).toBe(404);
+    // Inherited object keys are not endpoints.
+    expect((await call('/api/constructor')).status).toBe(404);
+  });
+
+  it('marks every API response uncacheable, alongside the security headers', async () => {
+    const responses = [
+      await call('/api/health'),
+      await call('/api/contact'),
+      await call('/api/nope'),
+      await call('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(validSubmission),
+      }),
+    ];
+    for (const response of responses) {
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    }
   });
 });
