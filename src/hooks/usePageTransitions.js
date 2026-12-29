@@ -8,6 +8,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { scrollBehavior } from '../utils/scrollBehavior.js';
+import { focusTarget } from '../utils/focusTarget.js';
 
 // Every section the nav can point at, in document order. ApproachBand is
 // deliberately absent: it has no id and is not a nav destination.
@@ -85,6 +86,9 @@ export const usePageTransitions = () => {
     // responds on click instead of part-way through the smooth scroll.
     setCurrentSection(sectionId);
     window.scrollTo({ top: element.offsetTop - HEADER_OFFSET, behavior: scrollBehavior() });
+    // Take keyboard focus there too, so the next Tab continues from the section
+    // rather than from the header — see focusTarget.
+    focusTarget(element);
   }, []);
 
   return { currentSection, navigateToSection };

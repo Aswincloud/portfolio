@@ -16,6 +16,7 @@
 
 import { useEffect, useRef } from 'react';
 import { scrollBehavior } from '../utils/scrollBehavior.js';
+import { focusTarget } from '../utils/focusTarget.js';
 import { useLocation, useNavigationType } from 'react-router-dom';
 
 // Keep in step with HEADER_OFFSET in usePageTransitions.js and
@@ -91,6 +92,9 @@ export const useRouteScroll = () => {
         const el = document.getElementById(hash.slice(1));
         if (el) {
           window.scrollTo({ top: el.offsetTop - HEADER_OFFSET, behavior: scrollBehavior() });
+          // What a native fragment navigation does and scrollTo does not: the
+          // next Tab should start from the section, not from the top of the page.
+          focusTarget(el);
           stopSettling = keepAligned(el);
         } else if (tries < MAX_HASH_ATTEMPTS) {
           raf = requestAnimationFrame(() => attempt(tries + 1));
