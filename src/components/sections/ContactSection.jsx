@@ -24,6 +24,19 @@ const CONTACT_INFO = [
     icon: <Mail size={20} />,
     title: 'Email',
     content: EMAIL,
+    // What the card shows: the same address with a line-break opportunity after
+    // the "@". On the narrowest phones the address is wider than the card, and
+    // without this the only choices are an ellipsis (an address you cannot read)
+    // or a break wherever the line happens to run out ("…aswincloud.c / om").
+    // <wbr> adds no character, so the text content — and what copy or a screen
+    // reader gets — is still the plain address.
+    display: (
+      <>
+        {EMAIL.slice(0, EMAIL.indexOf('@') + 1)}
+        <wbr />
+        {EMAIL.slice(EMAIL.indexOf('@') + 1)}
+      </>
+    ),
     link: `mailto:${EMAIL}`,
     copyValue: EMAIL,
   },
@@ -389,7 +402,15 @@ const ContactSection = () => {
           </p>
         </SectionHeader>
 
-        <div className='grid gap-6 lg:grid-cols-[0.8fr_1.2fr]'>
+        {/* `grid-cols-1` is load-bearing below `lg`. Without a template the single
+            column is an implicit `auto` track, whose minimum is its widest item's
+            min-content — and the email card's address is `truncate` (nowrap), so
+            that was a fixed ~349px. On any phone narrower than ~390px the whole
+            column, form included, ran past the viewport and was clipped by the
+            section's overflow-hidden: at 320px the right edge of every field and
+            of the Send button was cut off. `grid-cols-1` is minmax(0, 1fr), which
+            lets the column be as narrow as the screen. */}
+        <div className='grid grid-cols-1 gap-6 lg:grid-cols-[0.8fr_1.2fr]'>
           {/* Contact info */}
           <motion.div
             initial={{ opacity: 0, x: -30 }}
@@ -403,7 +424,7 @@ const ContactSection = () => {
                 initial={{ opacity: 0, y: 16 }}
                 animate={inView ? { opacity: 1, y: 0 } : {}}
                 transition={{ duration: 0.5, delay: 0.25 + i * 0.1 }}
-                className='group card-surface card-lift flex items-start gap-4 p-5'
+                className='group card-surface card-lift flex items-start gap-3 p-4 sm:gap-4 sm:p-5'
               >
                 <span className='flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-brand-500/20 bg-brand-500/10 text-brand-300'>
                   {item.icon}
@@ -415,9 +436,9 @@ const ContactSection = () => {
                   {item.link ? (
                     <a
                       href={item.link}
-                      className='mt-1 block truncate font-medium text-slate-200 transition-colors hover:text-brand-300'
+                      className='mt-1 block break-words font-medium text-slate-200 transition-colors hover:text-brand-300'
                     >
-                      {item.content}
+                      {item.display ?? item.content}
                     </a>
                   ) : (
                     <p className='mt-1 font-medium text-slate-200'>{item.content}</p>

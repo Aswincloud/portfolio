@@ -24,6 +24,23 @@ const Navigation = React.memo(function Navigation() {
   const closeMenu = React.useCallback(() => setIsMenuOpen(false), []);
   useDismissable(isMenuOpen, closeMenu, navRef);
 
+  // Close the sheet when the viewport grows past the breakpoint that hides it.
+  //
+  // The sheet and its toggle are both `md:hidden`, so rotating a phone or
+  // widening a window with the menu open made them vanish while `isMenuOpen`
+  // stayed true — and with it the scroll lock from useDismissable. The page was
+  // frozen under a menu that was no longer on screen, with no visible control
+  // to release it. 768px is Tailwind's `md`.
+  React.useEffect(() => {
+    if (!isMenuOpen || typeof window.matchMedia !== 'function') return undefined;
+    const desktop = window.matchMedia('(min-width: 768px)');
+    const onChange = event => {
+      if (event.matches) setIsMenuOpen(false);
+    };
+    desktop.addEventListener('change', onChange);
+    return () => desktop.removeEventListener('change', onChange);
+  }, [isMenuOpen]);
+
   const { navigateToSection, currentSection } = usePageTransitions();
   const isHomePage = location.pathname === '/';
 
@@ -175,7 +192,15 @@ const Navigation = React.memo(function Navigation() {
               transition={{ duration: 0.22, ease: 'easeOut' }}
               className='overflow-hidden border-t border-hairline md:hidden'
             >
-              <div className='space-y-1 py-4'>
+              {/* Scrolls inside itself when it is taller than the screen. The page
+                  behind is scroll-locked while the sheet is open and the wrapper
+                  above clips for the height animation, so anything past the bottom
+                  edge was simply unreachable: on a phone held sideways (320–375px
+                  tall) that was "View Résumé" and, with browser chrome, "Contact".
+                  4rem is the bar, 1px its border; `dvh` tracks the visible viewport
+                  as mobile toolbars come and go. overscroll-contain keeps a fling at
+                  the end of the list from being handed to the page. */}
+              <div className='max-h-[calc(100dvh-4rem-1px)] space-y-1 overflow-y-auto overscroll-contain py-4'>
                 {navigationItems.map(item => {
                   const isActive = isHomePage && currentSection === item.section;
                   const cls = `flex w-full items-center rounded-lg px-4 py-3 font-mono text-sm transition-colors ${
