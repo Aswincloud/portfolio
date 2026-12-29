@@ -58,6 +58,23 @@ for (const width of NARROW_WIDTHS) {
       );
       expect(clipped).toBe(false);
     });
+
+    test('the "wasn\'t sent" fallback button stays inside its panel', async ({ page }) => {
+      await page.route('**/api/contact', route => route.abort('failed'));
+      await page.goto('/#contact');
+      await page.locator('#contact-name').fill('Jane Doe');
+      await page.locator('#contact-email').fill('jane@example.com');
+      await page.locator('#contact-message').fill('Hello, I would like to discuss a project.');
+      await page.getByRole('button', { name: 'Send message' }).click();
+
+      const panel = page.locator('#contact [role="alert"]');
+      const button = panel.locator('a[href^="mailto:contact@aswincloud.com?"]');
+      await expect(button).toBeVisible();
+      await expect(button).toHaveText('contact@aswincloud.com');
+
+      const [panelBox, buttonBox] = [await panel.boundingBox(), await button.boundingBox()];
+      expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(panelBox.x + panelBox.width);
+    });
   });
 }
 

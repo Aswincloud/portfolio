@@ -19,24 +19,26 @@ import { LIMITS, LIMIT_HINTS } from '../../data/contactLimits.js';
 
 const EMAIL = 'contact@aswincloud.com';
 
+// The address as displayed: the same text with a line-break opportunity after
+// the "@". On the narrowest phones the address is wider than the box it sits in,
+// and without this the only choices are an ellipsis (an address you cannot read),
+// a break wherever the line happens to run out ("…aswincloud.c / om"), or
+// spilling out of the box. <wbr> adds no character, so the text content — and
+// what copy or a screen reader gets — is still the plain address.
+const EMAIL_DISPLAY = (
+  <>
+    {EMAIL.slice(0, EMAIL.indexOf('@') + 1)}
+    <wbr />
+    {EMAIL.slice(EMAIL.indexOf('@') + 1)}
+  </>
+);
+
 const CONTACT_INFO = [
   {
     icon: <Mail size={20} />,
     title: 'Email',
     content: EMAIL,
-    // What the card shows: the same address with a line-break opportunity after
-    // the "@". On the narrowest phones the address is wider than the card, and
-    // without this the only choices are an ellipsis (an address you cannot read)
-    // or a break wherever the line happens to run out ("…aswincloud.c / om").
-    // <wbr> adds no character, so the text content — and what copy or a screen
-    // reader gets — is still the plain address.
-    display: (
-      <>
-        {EMAIL.slice(0, EMAIL.indexOf('@') + 1)}
-        <wbr />
-        {EMAIL.slice(EMAIL.indexOf('@') + 1)}
-      </>
-    ),
+    display: EMAIL_DISPLAY,
     link: `mailto:${EMAIL}`,
     copyValue: EMAIL,
   },
@@ -603,10 +605,14 @@ const ContactSection = () => {
                     </p>
                     <a
                       href={mailtoFallback}
-                      className='mt-3 inline-flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-100 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20'
+                      /* max-w-full + a wrappable address: as a single unbreakable
+                         line this button is ~227px, and below ~390px the panel has
+                         less than that to give, so it ran out through the panel's
+                         right border. */
+                      className='mt-3 inline-flex max-w-full items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-100 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20'
                     >
-                      <Mail size={15} />
-                      {EMAIL}
+                      <Mail size={15} className='shrink-0' />
+                      <span className='min-w-0 break-words'>{EMAIL_DISPLAY}</span>
                     </a>
                   </div>
                 </div>
