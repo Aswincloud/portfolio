@@ -79,7 +79,7 @@
     "@babel/core": "^7.29.1",
     "js-yaml": "^4.3.0",
     "brace-expansion": "^5.0.12",
-    "minimatch": "^11.0.7",
+    "minimatch": "^11.0.25",
     "eslint-plugin-jsx-a11y": {
       "eslint": "$eslint"
     },
