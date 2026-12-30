@@ -7,7 +7,7 @@
  */
 
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { Home, ArrowLeft, AlertTriangle } from 'lucide-react';
 
@@ -19,6 +19,17 @@ const QUICK_LINKS = [
 ];
 
 const NotFound = () => {
+  const navigate = useNavigate();
+
+  // "Back" only means something if there is somewhere to go back to. A 404
+  // reached from a pasted or mistyped URL, a bookmark, or a link opened in a new
+  // tab is the first entry in its history: history.back() is then a silent no-op
+  // and the button looked broken. Home is the useful answer in that case.
+  const goBack = () => {
+    if (window.history.length > 1) window.history.back();
+    else navigate('/');
+  };
+
   return (
     <div className='relative flex min-h-dvh items-center justify-center overflow-hidden bg-ink py-24'>
       <div
@@ -56,7 +67,8 @@ const NotFound = () => {
               Go home
             </Link>
             <button
-              onClick={() => window.history.back()}
+              type='button'
+              onClick={goBack}
               className='inline-flex w-full items-center justify-center gap-2 rounded-xl border border-hairline bg-surface px-6 py-3 font-semibold text-slate-200 transition-colors hover:border-slate-600 sm:w-auto'
             >
               <ArrowLeft size={18} />

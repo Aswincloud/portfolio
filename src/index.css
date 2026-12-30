@@ -154,6 +154,14 @@
     border-radius: 4px;
   }
 
+  /* A section that script moved focus to after scrolling there (see
+     src/utils/focusTarget.js). It is a landing place, not a control: no ring
+     around a whole screen of content, and none of the ring's corner rounding. */
+  [data-scroll-target]:focus-visible {
+    outline: none;
+    border-radius: 0;
+  }
+
   ::selection {
     background: rgb(16 185 129 / 0.25);
     color: #fff;

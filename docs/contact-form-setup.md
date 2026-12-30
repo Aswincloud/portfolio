@@ -20,10 +20,14 @@ into the Worker.)
 | Validate again | `worker.js` | Same limits as the browser; a rejection is a 400 |
 | Rate limit | `wrangler.toml` → `CONTACT_RATE_LIMIT` | 5 per minute per IP; over the limit is a 429 with `Retry-After` |
 | Send | `worker.js` → `sendEmail` | Notification + auto-reply via Resend; a failed notification is a 502 |
+| Auto-reply content | `worker.js` → `autoReplyContent` | The auto-reply greets by name and quotes the first 100 characters — unless either looks like a link, in which case that part is left out. The notification always carries the full submission |
 
 The form maps those responses to four visible outcomes: sent, "please check"
 (400), "too many messages, wait a minute" (429), and "wasn't sent" with a
 pre-filled `mailto:` fallback (everything else, including network errors).
+
+Other methods on `/api/contact` or `/api/health` get a 405 with an `Allow`
+header, and every `/api/*` response is sent `Cache-Control: no-store`.
 
 ## Configuration
 
